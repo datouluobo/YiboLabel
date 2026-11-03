@@ -4,7 +4,7 @@
   "name": "\u7BA1\u7B8D19-29",
   "sortOrder": 2,
   "createdAt": "2026-07-15T12:06:12.7189835+08:00",
-  "updatedAt": "2026-07-15T12:06:12.7189835+08:00",
+  "updatedAt": "2026-08-08T02:20:27.6789538+08:00",
   "document": {
     "name": "\u7BA1\u7B8D19-29",
     "widthMm": 70,
@@ -12,6 +12,7 @@
     "sourceSpecId": null,
     "sourceSpecName": null,
     "printerDevicePath": null,
+    "printTargetId": null,
     "copies": 1,
     "darkness": 8,
     "gapMm": 2,
@@ -19,7 +20,12 @@
     "printInvert": false,
     "printOffsetXMm": 0,
     "printOffsetYMm": 0,
+    "systemPrintPaperKind": "label",
+    "systemPrintMarginMm": 0,
+    "systemPrintScaleMode": "actual",
+    "systemPrintOrientation": "auto",
     "calibrationPrinterDevicePath": null,
+    "calibrationPrintTargetId": null,
     "calibrationProfileId": null,
     "printCalibrationState": null,
     "printCalibrationLabel": null,
@@ -40,9 +46,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 0,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 0
       },
       {
         "text": "\u91C7\u8D2D\u5355\u53F7\uFF1A",
@@ -59,9 +63,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 1,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 1
       },
       {
         "value": "CG2604793",
@@ -72,16 +74,14 @@
         "humanReadableFontFamily": "Microsoft YaHei",
         "id": "113736bb-e355-4ecc-ae71-d2833f2f6df1",
         "name": "DDL \u6761\u7801",
-        "x": 20.900000000000002,
+        "x": 21.400000000000002,
         "y": 7.4,
-        "width": 46.2,
+        "width": 45.7,
         "height": 10,
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 2,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 2
       },
       {
         "thickness": 1,
@@ -94,9 +94,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 3,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 3
       },
       {
         "text": "\u7269\u6599\u540D\u79F0\uFF1A",
@@ -113,9 +111,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 4,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 4
       },
       {
         "text": "\u7BA1\u7B8D",
@@ -132,9 +128,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 5,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 5
       },
       {
         "thickness": 1,
@@ -147,9 +141,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 6,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 6
       },
       {
         "text": "\u7269\u6599\u89C4\u683C\uFF1A",
@@ -166,9 +158,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 7,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 7
       },
       {
         "text": "19-29mm",
@@ -185,9 +175,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 8,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 8
       },
       {
         "thickness": 1,
@@ -200,9 +188,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 9,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 9
       },
       {
         "text": "\u7269\u6599\u6570\u91CF\uFF1A",
@@ -219,9 +205,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 10,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 10
       },
       {
         "text": "200\u4E2A",
@@ -238,9 +222,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 11,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 11
       },
       {
         "thickness": 1,
@@ -253,9 +235,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 12,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 12
       },
       {
         "text": "\u7269\u6599\u7F16\u7801\uFF1A",
@@ -272,9 +252,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 13,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 13
       },
       {
         "value": "110700237",
@@ -292,9 +270,7 @@
         "rotation": 0,
         "locked": false,
         "hidden": false,
-        "zIndex": 14,
-        "lexiconGroupIds": [],
-        "defaultLexiconGroupId": null
+        "zIndex": 14
       }
     ]
   }

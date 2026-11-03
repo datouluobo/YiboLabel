@@ -1,6 +1,5 @@
 export type LexiconDragPayload =
-  | { kind: 'group'; groupId: string }
-  | { kind: 'entry'; text: string; groupId: string | null }
+  { kind: 'entry'; text: string; groupId: string | null }
 
 let currentLexiconDragPayload: LexiconDragPayload | null = null
 

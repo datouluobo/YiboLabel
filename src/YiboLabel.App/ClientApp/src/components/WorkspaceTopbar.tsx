@@ -6,7 +6,7 @@ import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from 
 import { sendWindowChromeCommand } from '../platform/windowChrome'
 import { getTabDisplayName, getTabKindLabel, type EditorTab } from '../domain/workspace'
 import type { EditorPanelMode, WorkspaceSurface } from '../domain/printWorkflow'
-import type { AppStateResponse } from '../types'
+import type { AppStateResponse, PrinterEndpoint } from '../types'
 
 type WorkspaceTopbarProps = {
   windowIsMaximized: boolean
@@ -20,7 +20,7 @@ type WorkspaceTopbarProps = {
   appState: AppStateResponse | null
   activeTabDirty: boolean
   copies: number
-  printerDevicePath: string
+  printTargetId: string
   currentPrinter: AppStateResponse['printers'][number] | null
   calibrationLabel: string
   quickPrintAllowed: boolean
@@ -37,7 +37,7 @@ type WorkspaceTopbarProps = {
   onOpenPrintCalibration: () => void
   onImportDdl: () => void
   onReopenLastClosedTab: () => void
-  onPrinterChange: (devicePath: string) => void
+  onPrinterChange: (targetId: string) => void
   onRefreshPrinters: () => void
   onCopiesChange: (copies: number) => void
   onDecreaseCopies: () => void
@@ -66,7 +66,7 @@ export function WorkspaceTopbar({
   appState,
   activeTabDirty,
   copies,
-  printerDevicePath,
+  printTargetId,
   currentPrinter,
   calibrationLabel,
   quickPrintAllowed,
@@ -214,11 +214,14 @@ export function WorkspaceTopbar({
     event.preventDefault()
   }
 
-  const activePrinterName = currentPrinter?.displayName ?? appState?.printers[0]?.displayName ?? '未发现打印机'
+  const activePrinterName = currentPrinter?.displayName ?? (printTargetId ? '目标未连接' : '未发现打印机')
   const printerStatusLabel = currentPrinter?.isAvailable ? '在线' : '离线'
   const tabSurfaceActive = activeSurface === 'editor' || activeSurface === 'print-check'
   const availablePrinters = appState?.printers ?? []
-  const printerMenuDisabled = !hasActiveTab || availablePrinters.length === 0
+  const vendorPrinters = availablePrinters.filter((printer) => printer.channelKind === 'vendor-usb')
+  const windowsQueuePrinters = availablePrinters.filter((printer) => printer.channelKind === 'windows-queue')
+  const printerGroups = createPrinterGroups(windowsQueuePrinters, vendorPrinters)
+  const printerMenuDisabled = availablePrinters.length === 0
   const dataMenuStyle: CSSProperties | undefined = dataMenuPosition
     ? {
         left: dataMenuPosition.left,
@@ -453,29 +456,39 @@ export function WorkspaceTopbar({
             {printerMenuOpen ? (
               <div className="topbar-printer-menu" role="listbox" aria-label="打印机列表">
                 {availablePrinters.length ? (
-                  availablePrinters.map((printer) => {
-                    const selected = printer.devicePath === printerDevicePath
-                    return (
-                      <button
-                        key={printer.id}
-                        className={clsx('topbar-printer-option', selected && 'active')}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          onPrinterChange(printer.devicePath)
-                          setPrinterMenuOpen(false)
-                        }}
-                      >
-                        <span className={clsx('topbar-printer-option-dot', printer.isAvailable ? 'online' : 'offline')} aria-hidden="true" />
-                        <span className="topbar-printer-option-copy">
-                          <strong>{printer.displayName}</strong>
-                          <span>{printer.isAvailable ? '在线' : '离线'} · {printer.statusMessage}</span>
-                        </span>
-                        {selected ? <Check size={14} aria-hidden="true" /> : null}
-                      </button>
-                    )
-                  })
+                  printerGroups.map((group) => (
+                    <div className="topbar-printer-group" key={group.key} role="group" aria-label={group.label}>
+                      <div className="topbar-printer-group-head">
+                        <span>{group.label}</span>
+                        <small>{group.description}</small>
+                      </div>
+                      {group.printers.map((printer) => {
+                        const selected = printer.targetId === printTargetId || printer.id === printTargetId
+                        return (
+                          <button
+                            key={printer.id}
+                            className={clsx('topbar-printer-option', selected && 'active')}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            title={formatPrinterDiagnosticTitle(printer)}
+                            onClick={() => {
+                              onPrinterChange(printer.targetId)
+                              setPrinterMenuOpen(false)
+                            }}
+                          >
+                            <span className={clsx('topbar-printer-option-dot', printer.isAvailable ? 'online' : 'offline')} aria-hidden="true" />
+                            <span className="topbar-printer-option-copy">
+                              <strong>{printer.displayName}</strong>
+                              <span>{printer.statusMessage}</span>
+                              {!printer.isAvailable && printer.status.detail ? <small>{printer.status.detail}</small> : null}
+                            </span>
+                            {selected ? <Check size={14} aria-hidden="true" /> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))
                 ) : (
                   <div className="topbar-printer-empty">未发现打印机</div>
                 )}
@@ -495,7 +508,12 @@ export function WorkspaceTopbar({
           </div>
           {quickPrintAllowed ? (
             <div className="split-print-button">
-              <button className="print-button topbar-action-primary split-main" onClick={onPrintCurrent} disabled={!hasActiveTab || printing || !currentPrinter?.isAvailable} title={currentPrinter?.isAvailable ? undefined : currentPrinter?.statusMessage ?? '没有可用打印机'}>
+              <button
+                className="print-button topbar-action-primary split-main"
+                onClick={onPrintCurrent}
+                disabled={!hasActiveTab || printing || !currentPrinter}
+                title={currentPrinter?.isAvailable ? undefined : currentPrinter?.statusMessage ?? '没有可用打印机'}
+              >
                 <Printer size={16} />
                 {printing ? '打印中...' : '立即打印'}
               </button>
@@ -514,4 +532,20 @@ export function WorkspaceTopbar({
       </div>
     </header>
   )
+}
+
+function createPrinterGroups(windowsQueuePrinters: PrinterEndpoint[], vendorPrinters: PrinterEndpoint[]) {
+  return [
+    { key: 'windows-queue', label: '系统打印队列', description: 'Windows 队列 / PDF', printers: windowsQueuePrinters },
+    { key: 'vendor-usb', label: '专用通道', description: 'HB-Q2 直连打印', printers: vendorPrinters },
+  ].filter((group) => group.printers.length > 0)
+}
+
+function formatPrinterDiagnosticTitle(printer: PrinterEndpoint) {
+  return [
+    printer.displayName,
+    printer.channelKind === 'windows-queue' ? '系统打印队列' : '专用通道',
+    printer.statusMessage,
+    printer.status.detail ? `详情：${printer.status.detail}` : null,
+  ].filter(Boolean).join('\n')
 }

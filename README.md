@@ -151,6 +151,16 @@ dotnet run --project 'E:\Program\YiboLabel\src\YiboLabel.Desktop\YiboLabel.Deskt
 E:\Program\YiboLabel\Start-YiboLabel.cmd
 ```
 
+## 演示模式
+
+录制软件演示时，使用专用启动脚本：
+
+```bat
+E:\Program\YiboLabel\Start-YiboLabel-Demo.cmd
+```
+
+该模式以固定 `1600 x 900` 的 16:9 画面启动，不读取或保存日常窗口位置，也不能缩放或最大化。这样每次录屏与截图的构图保持一致，适合后续自动截图、剪辑和视频合成。
+
 如需浏览器调试：
 
 ```powershell

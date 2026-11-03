@@ -1,7 +1,12 @@
 <Project>
   <PropertyGroup>
-    <Version>0.9.3</Version>
-    <AssemblyInformationalVersion>0.9.3</AssemblyInformationalVersion>
+    <Version>0.9.30</Version>
+    <AssemblyInformationalVersion>0.9.30</AssemblyInformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <AssemblyTitle>YiboLabel</AssemblyTitle>
+    <Product>YiboLabel</Product>
+    <Company>YiboLabel</Company>
+    <Description>本地离线标签打印工具</Description>
+    <Copyright>Copyright © 2026 YiboLabel</Copyright>
   </PropertyGroup>
 </Project>

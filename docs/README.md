@@ -23,16 +23,26 @@
 | [print-backend-roadmap.md](E:/Program/YiboLabel/docs/print-backend-roadmap.md) | 当前路线 | 0.9.x 到 1.x 的打印后端重构、系统打印接入和特殊标签机适配路线。 |
 | [print-workflow.md](E:/Program/YiboLabel/docs/print-workflow.md) | 当前 | 顶栏打印链路、文档规格、打印校准、打印检查和当次输出参数。 |
 | [template-draft-exit.md](E:/Program/YiboLabel/docs/template-draft-exit.md) | 当前 | 模板、草稿、保存、关闭标签和退出确认规则。 |
-| [template-lexicon-design.md](E:/Program/YiboLabel/docs/template-lexicon-design.md) | 当前 | 模板、词库、对象绑定和内容候选模型。 |
-| [template-lexicon-actions-ux.md](E:/Program/YiboLabel/docs/template-lexicon-actions-ux.md) | 当前 | 词库绑定、应用、拖放和撤回动作 UX。 |
+| [template-lexicon-design.md](E:/Program/YiboLabel/docs/template-lexicon-design.md) | 当前 | 模板、词库文件夹、条目应用和编辑填充规则。 |
 | [template-left-sidebar-tabs.md](E:/Program/YiboLabel/docs/template-left-sidebar-tabs.md) | 当前 | 左侧栏标签的信息架构、布局边界和交互规则。 |
 | [template-management.md](E:/Program/YiboLabel/docs/template-management.md) | 当前 | 模板/草稿边界、本地模板行为、API 规则和验收标准。 |
 | [visual-feedback-system.md](E:/Program/YiboLabel/docs/visual-feedback-system.md) | 当前 | 成功、提醒、错误、聚焦、预览标注和可复用反馈模式。 |
+
+## 软件演示
+
+| 文件 | 状态 | 用途 |
+| --- | --- | --- |
+| [software-demo-production-playbook.md](E:/Program/YiboLabel/docs/software-demo-production-playbook.md) | 当前流程模板 | 跨 Windows 程序复用的软件演示：隔离数据、可见状态机、OBS 录制与后期规范。 |
+| [demo-scenarios/scene-template.md](E:/Program/YiboLabel/docs/demo-scenarios/scene-template.md) | 标准模板 | 新软件演示场景的脚本、真实鼠标、录制与发布验收模板。 |
+| [demo-scenarios/01-template-to-pdf.md](E:/Program/YiboLabel/docs/demo-scenarios/01-template-to-pdf.md) | 当前 | 约 20 秒的模板打开、内容修改、实时预览和 PDF 导出闭环。 |
+| [demo-scenarios/02-build-template-to-system-pdf.md](E:/Program/YiboLabel/docs/demo-scenarios/02-build-template-to-system-pdf.md) | 当前 | 从空白画布制作精品咖啡标签并在编辑完成时收束的演示脚本。 |
 
 ## 远期参考
 
 | 文件 | 状态 | 用途 |
 | --- | --- | --- |
+| [archived-element-group-binding-design.md](E:/Program/YiboLabel/docs/archived-element-group-binding-design.md) | 历史归档 | 旧元素绑定分组、小弹窗候选过滤和未来数据驱动参考。 |
+| [template-lexicon-actions-ux.md](E:/Program/YiboLabel/docs/template-lexicon-actions-ux.md) | 历史归档 | 旧词库绑定、应用、拖放和撤回动作 UX。 |
 | [template-print-platform-roadmap.md](E:/Program/YiboLabel/docs/template-print-platform-roadmap.md) | 远期参考 | 1.x 平台化方向和替代方案比较；不属于当前 0.x 范围。 |
 
 ## 验证记录

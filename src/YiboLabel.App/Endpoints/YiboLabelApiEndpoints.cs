@@ -8,27 +8,27 @@ internal static class YiboLabelApiEndpoints
 {
     public static IEndpointRouteBuilder MapYiboLabelApi(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/app-state", async (PrinterDiscoveryService discoveryService, PrintAgentClient printAgentClient, CancellationToken cancellationToken) =>
+        app.MapGet("/api/app-state", async (PrinterDiscoveryService discoveryService, VendorUsbPrinterChannel vendorUsbPrinterChannel, CancellationToken cancellationToken) =>
         {
             return Results.Ok(new
             {
                 appName = "YiboLabel",
                 appVersion = GetAppVersion(),
-                printers = await discoveryService.GetKnownPrintersAsync(printAgentClient, cancellationToken),
+                printers = await discoveryService.GetKnownPrintersAsync(vendorUsbPrinterChannel, cancellationToken),
                 defaultWidthMm = 40,
                 defaultHeightMm = 30,
                 dpi = 203
             });
         });
 
-        app.MapGet("/api/printers", async (PrinterDiscoveryService discoveryService, PrintAgentClient printAgentClient, CancellationToken cancellationToken) =>
+        app.MapGet("/api/printers", async (PrinterDiscoveryService discoveryService, VendorUsbPrinterChannel vendorUsbPrinterChannel, CancellationToken cancellationToken) =>
         {
-            return Results.Ok(await discoveryService.GetKnownPrintersAsync(printAgentClient, cancellationToken));
+            return Results.Ok(await discoveryService.GetKnownPrintersAsync(vendorUsbPrinterChannel, cancellationToken));
         });
 
-        app.MapGet("/api/print-diagnostics", async (PrintDiagnosticsService diagnosticsService, PrintAgentClient printAgentClient, CancellationToken cancellationToken) =>
+        app.MapGet("/api/print-diagnostics", async (PrintDiagnosticsService diagnosticsService, VendorUsbPrinterChannel vendorUsbPrinterChannel, CancellationToken cancellationToken) =>
         {
-            return Results.Ok(await diagnosticsService.InspectAsync(printAgentClient, cancellationToken));
+            return Results.Ok(await diagnosticsService.InspectAsync(vendorUsbPrinterChannel, cancellationToken));
         });
 
         MapDataManagementEndpoints(app);
@@ -313,14 +313,14 @@ internal static class YiboLabelApiEndpoints
 
     private static void MapPrinterCalibrationEndpoints(IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/printer-calibrations", async (string? devicePath, PrinterCalibrationStore calibrationStore, CancellationToken cancellationToken) =>
+        app.MapGet("/api/printer-calibrations", async (string? printTargetId, string? devicePath, PrinterCalibrationStore calibrationStore, CancellationToken cancellationToken) =>
         {
-            if (string.IsNullOrWhiteSpace(devicePath))
+            if (string.IsNullOrWhiteSpace(printTargetId))
             {
-                return Results.BadRequest(new { error = "Printer device path is required." });
+                return Results.BadRequest(new { error = "Printer target id is required." });
             }
 
-            return Results.Ok(await calibrationStore.ListAsync(devicePath, cancellationToken));
+            return Results.Ok(await calibrationStore.ListAsync(printTargetId, devicePath, cancellationToken));
         });
 
         app.MapPut("/api/printer-calibrations", async (SavePrinterCalibrationRequest request, PrinterCalibrationStore calibrationStore, CancellationToken cancellationToken) =>
@@ -334,41 +334,97 @@ internal static class YiboLabelApiEndpoints
             return Results.Ok(await calibrationStore.SaveAsync(request, cancellationToken));
         });
 
-        app.MapDelete("/api/printer-calibrations/{calibrationId}", async (string calibrationId, string? devicePath, PrinterCalibrationStore calibrationStore, CancellationToken cancellationToken) =>
+        app.MapDelete("/api/printer-calibrations/{calibrationId}", async (string calibrationId, string? printTargetId, string? devicePath, PrinterCalibrationStore calibrationStore, CancellationToken cancellationToken) =>
         {
-            if (string.IsNullOrWhiteSpace(devicePath))
+            if (string.IsNullOrWhiteSpace(printTargetId))
             {
-                return Results.BadRequest(new { error = "Printer device path is required." });
+                return Results.BadRequest(new { error = "Printer target id is required." });
             }
 
-            var deleted = await calibrationStore.DeleteAsync(devicePath, calibrationId, cancellationToken);
+            var deleted = await calibrationStore.DeleteAsync(printTargetId, devicePath, calibrationId, cancellationToken);
             return deleted ? Results.NoContent() : Results.NotFound();
         });
     }
 
     private static void MapPrintEndpoints(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/print", async (PrintRequest request, PrinterDiscoveryService discoveryService, PrintAgentClient printAgentClient, CancellationToken cancellationToken) =>
+        app.MapPost("/api/print", async (PrintRequest request, PrinterDiscoveryService discoveryService, VendorUsbPrinterChannel vendorUsbPrinterChannel, WindowsQueuePrinterChannel windowsQueuePrinterChannel, CancellationToken cancellationToken) =>
         {
-            var printers = await discoveryService.GetKnownPrintersAsync(printAgentClient, cancellationToken);
-            var devicePath = request.DevicePathOverride
-                ?? request.Document.PrinterDevicePath
-                ?? printers.FirstOrDefault()?.DevicePath;
+            var printers = await discoveryService.GetKnownPrintersAsync(vendorUsbPrinterChannel, cancellationToken);
+            var selectedPrinter = ResolvePrintTarget(request, printers);
 
-            if (string.IsNullOrWhiteSpace(devicePath))
+            if (selectedPrinter is null)
             {
-                return Results.BadRequest(new { error = "No printer device path is available." });
+                return Results.BadRequest(new { error = "No print target is available." });
             }
 
-            var selectedPrinter = printers.FirstOrDefault(printer => string.Equals(printer.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase));
-            if (selectedPrinter is not null && !selectedPrinter.IsAvailable)
+            if (!selectedPrinter.IsAvailable)
             {
                 return Results.BadRequest(new { error = $"打印机“{selectedPrinter.DisplayName}”当前离线：{selectedPrinter.StatusMessage}" });
             }
 
-            var result = await printAgentClient.PrintAsync(request.Document, devicePath, cancellationToken);
-            return Results.Ok(result);
+            if (selectedPrinter.ChannelKind != "vendor-usb")
+            {
+                var windowsQueueResult = windowsQueuePrinterChannel.PrintLabel(request.Document, selectedPrinter);
+                return Results.Ok(windowsQueueResult);
+            }
+
+            return Results.Ok(await vendorUsbPrinterChannel.PrintLabel(request.Document, selectedPrinter, cancellationToken));
         });
+
+        app.MapPost("/api/print-targets/{targetId}/test-page", async (string targetId, PrinterDiscoveryService discoveryService, VendorUsbPrinterChannel vendorUsbPrinterChannel, WindowsQueuePrinterChannel windowsQueuePrinterChannel, CancellationToken cancellationToken) =>
+        {
+            var printers = await discoveryService.GetKnownPrintersAsync(vendorUsbPrinterChannel, cancellationToken);
+            var selectedPrinter = printers.FirstOrDefault(printer =>
+                string.Equals(printer.TargetId, targetId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(printer.Id, targetId, StringComparison.OrdinalIgnoreCase));
+
+            if (selectedPrinter is null)
+            {
+                return Results.NotFound(new { error = "Print target was not found." });
+            }
+
+            if (!selectedPrinter.IsAvailable)
+            {
+                return Results.BadRequest(new { error = $"打印机“{selectedPrinter.DisplayName}”当前离线：{selectedPrinter.StatusMessage}" });
+            }
+
+            if (selectedPrinter.ChannelKind == "windows-queue")
+            {
+                return Results.Ok(windowsQueuePrinterChannel.PrintTestPage(selectedPrinter));
+            }
+
+            return Results.BadRequest(new { error = "当前专用 USB 通道测试页仍使用现有标签测试打印流程。" });
+        });
+    }
+
+    private static PrinterEndpoint? ResolvePrintTarget(PrintRequest request, IReadOnlyList<PrinterEndpoint> printers)
+    {
+        var targetId = request.PrintTargetIdOverride ?? request.Document.PrintTargetId;
+        if (!string.IsNullOrWhiteSpace(targetId))
+        {
+            var matchedTarget = printers.FirstOrDefault(printer =>
+                string.Equals(printer.TargetId, targetId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(printer.Id, targetId, StringComparison.OrdinalIgnoreCase));
+            if (matchedTarget is not null)
+            {
+                return matchedTarget;
+            }
+        }
+
+        var devicePath = request.DevicePathOverride ?? request.Document.PrinterDevicePath;
+        if (!string.IsNullOrWhiteSpace(devicePath))
+        {
+            var matchedLegacyDevice = printers.FirstOrDefault(printer =>
+                !string.IsNullOrWhiteSpace(printer.DevicePath) &&
+                string.Equals(printer.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase));
+            if (matchedLegacyDevice is not null)
+            {
+                return matchedLegacyDevice;
+            }
+        }
+
+        return printers.FirstOrDefault(printer => printer.ChannelKind == "vendor-usb") ?? printers.FirstOrDefault();
     }
 
     private static string? ValidateTemplateRequest(SaveTemplateRequest request)
@@ -411,6 +467,11 @@ internal static class YiboLabelApiEndpoints
         if (string.IsNullOrWhiteSpace(request.DevicePath))
         {
             return "Printer device path is required.";
+        }
+
+        if (string.IsNullOrWhiteSpace(request.PrintTargetId))
+        {
+            return "Printer target id is required.";
         }
 
         if (string.IsNullOrWhiteSpace(request.PrinterName))

@@ -10,7 +10,6 @@ import {
   GripVertical,
   ImagePlus,
   Layers,
-  Link2,
   LockKeyhole,
   Minus,
   Pencil,
@@ -26,15 +25,13 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { createPortal } from 'react-dom'
 import type { LexiconActionRecord, LexiconActionSource } from '../domain/lexiconActions'
 import { setLexiconDragPayload } from '../domain/lexiconDragPayload'
 import { getDefaultElementName, isLexiconEnabledElement } from '../domain/labelDocument'
 import { LayerActionButton, ToolButton } from './ElementInspector'
-import type { LabelElement, LabelTemplateSummary, LexiconGroupSummary, LexiconLibrary, LexiconSuggestion } from '../types'
+import type { LabelElement, LabelTemplateSummary, LexiconLibrary, LexiconSuggestion } from '../types'
 
 type SidebarTab = 'elements' | 'lexicon' | 'templates'
-type BindingOverlayScope = 'selected' | 'all'
 type SortDragState = { movingId: string; anchorId: string; placement: 'before' | 'after' }
 type EntrySortDragState = { movingId: string; sourceGroupId: string; targetGroupId: string; anchorId: string | null; placement: 'before' | 'after' }
 type TemplateOpenState = { openCount: number; current: boolean; dirty: boolean }
@@ -53,16 +50,12 @@ type TemplateEditorSidebarProps = {
   templateQuery: string
   previewTemplateId: string | null
   openedTemplateState: Map<string, TemplateOpenState>
-  lexiconGroups: LexiconGroupSummary[]
   lexiconLibrary: LexiconLibrary
   activeGroupId: string | null
+  demoLexiconSelection?: { groupId: string; entryId: string } | null
   lastLexiconAction: LexiconActionRecord | null
-  bindingOverlayEnabled: boolean
-  bindingOverlayScope: BindingOverlayScope
   onSidebarTabChange: (tab: SidebarTab) => void
   onActiveGroupChange: (groupId: string | null) => void
-  onBindingOverlayEnabledChange: (enabled: boolean) => void
-  onBindingOverlayScopeChange: (scope: BindingOverlayScope) => void
   onTemplateQueryChange: (value: string) => void
   onAddText: () => void
   onAddBarcode: () => void
@@ -78,9 +71,6 @@ type TemplateEditorSidebarProps = {
   onToggleHidden: (elementId: string) => void
   onToggleLock: (elementId: string) => void
   onMoveElement: (movingElementId: string, anchorElementId: string, placement: 'before' | 'after') => void
-  onToggleGroupForElement: (elementId: string, groupId: string) => void
-  onBindGroupToElement: (elementId: string, groupId: string, source?: LexiconActionSource) => void
-  onUnbindGroupFromElement: (elementId: string, groupId: string, source?: LexiconActionSource) => void
   onApplyEntryToElement: (elementId: string, text: string, groupId: string | null, source?: LexiconActionSource) => void
   onUndoLastLexiconAction: () => void
   onCreateGroup: () => void
@@ -110,16 +100,12 @@ export function TemplateEditorSidebar({
   templateQuery,
   previewTemplateId,
   openedTemplateState,
-  lexiconGroups,
   lexiconLibrary,
   activeGroupId,
+  demoLexiconSelection = null,
   lastLexiconAction,
-  bindingOverlayEnabled,
-  bindingOverlayScope,
   onSidebarTabChange,
   onActiveGroupChange,
-  onBindingOverlayEnabledChange,
-  onBindingOverlayScopeChange,
   onTemplateQueryChange,
   onAddText,
   onAddBarcode,
@@ -135,9 +121,6 @@ export function TemplateEditorSidebar({
   onToggleHidden,
   onToggleLock,
   onMoveElement,
-  onToggleGroupForElement,
-  onBindGroupToElement,
-  onUnbindGroupFromElement,
   onApplyEntryToElement,
   onUndoLastLexiconAction,
   onCreateGroup,
@@ -158,21 +141,15 @@ export function TemplateEditorSidebar({
   const [entryQuery, setEntryQuery] = useState('')
   const [lexiconSelection, setLexiconSelection] = useState<LexiconSelection | null>(null)
   const [expandedGroupIds, setExpandedGroupIds] = useState<string[]>([])
-  const [bindingPopoverElementId, setBindingPopoverElementId] = useState<string | null>(null)
-  const [bindingPopoverPosition, setBindingPopoverPosition] = useState<{ top: number; left: number } | null>(null)
   const [dropTargetLayerId, setDropTargetLayerId] = useState<string | null>(null)
   const [dragState, setDragState] = useState<{ movingId: string; anchorId: string; placement: 'before' | 'after' } | null>(null)
   const [groupSortDrag, setGroupSortDrag] = useState<SortDragState | null>(null)
   const [entrySortDrag, setEntrySortDrag] = useState<EntrySortDragState | null>(null)
   const [templateSortDrag, setTemplateSortDrag] = useState<SortDragState | null>(null)
-  const [primaryActionLabel, setPrimaryActionLabel] = useState('绑定分组')
-  const [undoActionLabel, setUndoActionLabel] = useState('恢复绑定')
+  const [undoActionLabel, setUndoActionLabel] = useState('撤消应用')
   const pointerDragRef = useRef<{ pointerId: number; movingId: string } | null>(null)
-  const bindingPopoverRef = useRef<HTMLDivElement | null>(null)
-  const bindingButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const singleBindableElement = bindableSelectedElements.length === 1 ? bindableSelectedElements[0] : null
-  const hasBindingContext = singleBindableElement !== null
-  const selectedElementGroupIds = new Set(singleBindableElement?.lexiconGroupIds ?? [])
+  const hasContentTarget = singleBindableElement !== null
 
   const setNextDragState = (next: { movingId: string; anchorId: string; placement: 'before' | 'after' } | null) => {
     setDragState(next)
@@ -303,55 +280,6 @@ export function TemplateEditorSidebar({
     }
   }, [dragState, onMoveElement])
 
-  useEffect(() => {
-    if (!bindingPopoverElementId) {
-      return
-    }
-
-    const updatePosition = () => {
-      const button = bindingButtonRefs.current[bindingPopoverElementId]
-      if (!button) {
-        return
-      }
-
-      const bounds = button.getBoundingClientRect()
-      const popoverWidth = 280
-      const preferredLeft = bounds.right + 8
-      const maxLeft = Math.max(12, window.innerWidth - popoverWidth - 12)
-      setBindingPopoverPosition({
-        top: Math.max(12, Math.min(bounds.top - 4, window.innerHeight - 320)),
-        left: Math.max(12, Math.min(preferredLeft, maxLeft)),
-      })
-    }
-
-    updatePosition()
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!bindingPopoverRef.current?.contains(event.target as Node)) {
-        setBindingPopoverElementId(null)
-      }
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setBindingPopoverElementId(null)
-      }
-    }
-
-    const handleViewportChange = () => updatePosition()
-
-    window.addEventListener('pointerdown', handlePointerDown)
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('resize', handleViewportChange)
-    window.addEventListener('scroll', handleViewportChange, true)
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown)
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('resize', handleViewportChange)
-      window.removeEventListener('scroll', handleViewportChange, true)
-    }
-  }, [bindingPopoverElementId])
-
   const activeLexiconGroups = useMemo(() => lexiconLibrary.lexicons.flatMap((lexicon) => lexicon.groups), [lexiconLibrary.lexicons])
 
   const currentGroup = useMemo(() => {
@@ -380,6 +308,16 @@ export function TemplateEditorSidebar({
 
   const hasEntryQuery = entryQuery.trim().length > 0
 
+  useEffect(() => {
+    if (!demoLexiconSelection) {
+      return
+    }
+
+    onActiveGroupChange(demoLexiconSelection.groupId)
+    setLexiconSelection({ kind: 'entry', ...demoLexiconSelection })
+    setExpandedGroupIds([demoLexiconSelection.groupId])
+  }, [demoLexiconSelection, onActiveGroupChange])
+
   const getSortPlacement = (event: ReactDragEvent<HTMLElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
     return event.clientY <= bounds.top + bounds.height / 2 ? 'before' : 'after'
@@ -389,20 +327,9 @@ export function TemplateEditorSidebar({
 
   const hasLexiconDragPayload = (event: ReactDragEvent<HTMLElement>) => {
     const types = Array.from(event.dataTransfer.types)
-    return types.includes('application/x-yibolabel-group-id')
-      || types.includes('application/x-yibolabel-entry-text')
+    return types.includes('application/x-yibolabel-entry-text')
       || types.includes('application/x-yibolabel-entry-group-id')
       || types.includes('text/plain')
-  }
-
-  const readDraggedGroupId = (event: ReactDragEvent<HTMLElement>) => {
-    const directValue = event.dataTransfer.getData('application/x-yibolabel-group-id')
-    if (directValue) {
-      return directValue
-    }
-
-    const plainValue = readPlainDragPayload(event)
-    return plainValue.startsWith('yibolabel-group:') ? plainValue.slice('yibolabel-group:'.length) : ''
   }
 
   const readDraggedEntryText = (event: ReactDragEvent<HTMLElement>) => {
@@ -436,59 +363,23 @@ export function TemplateEditorSidebar({
     return decodeURIComponent(encodedGroupId) || null
   }
 
-  const selectedGroupBound = lexiconSelection?.kind === 'group'
-    ? selectedElementGroupIds.has(lexiconSelection.groupId)
-    : false
   const primaryLexiconAction = useMemo(() => {
-    if (!singleBindableElement || !lexiconSelection) {
+    if (!singleBindableElement || lexiconSelection?.kind !== 'entry') {
       return null
     }
 
-    if (lexiconSelection.kind === 'entry') {
-      return { label: '应用条目' as const, kind: 'apply-entry' as const }
-    }
+    return { label: '应用条目' as const, kind: 'apply-entry' as const }
+  }, [lexiconSelection, singleBindableElement])
 
-    return {
-      label: selectedGroupBound ? '取消绑定' as const : '绑定分组' as const,
-      kind: selectedGroupBound ? 'unbind-group' as const : 'bind-group' as const,
-    }
-  }, [lexiconSelection, selectedGroupBound, singleBindableElement])
-
-  const selectedLexiconActionLabel = primaryLexiconAction?.label ?? primaryActionLabel
   const canExecuteSelectedLexiconAction = primaryLexiconAction !== null
-
-  useEffect(() => {
-    if (primaryLexiconAction) {
-      setPrimaryActionLabel(primaryLexiconAction.label)
-    }
-  }, [primaryLexiconAction])
 
   useEffect(() => {
     if (!lastLexiconAction) {
       return
     }
 
-    setUndoActionLabel(
-      lastLexiconAction.kind === 'bind-group'
-        ? '撤消绑定'
-        : lastLexiconAction.kind === 'unbind-group'
-          ? '恢复绑定'
-          : '撤消应用',
-    )
+    setUndoActionLabel('撤消应用')
   }, [lastLexiconAction])
-
-  const executeGroupBindAction = (groupId: string) => {
-    if (!singleBindableElement) {
-      return
-    }
-
-    if (selectedElementGroupIds.has(groupId)) {
-      onUnbindGroupFromElement(singleBindableElement.id, groupId, 'button')
-      return
-    }
-
-    onBindGroupToElement(singleBindableElement.id, groupId, 'button')
-  }
 
   const executeEntryApplyAction = (suggestion: LexiconSuggestion) => {
     if (!singleBindableElement) {
@@ -499,12 +390,7 @@ export function TemplateEditorSidebar({
   }
 
   const runSelectedLexiconAction = () => {
-    if (!hasBindingContext || !lexiconSelection) {
-      return
-    }
-
-    if (lexiconSelection.kind === 'group') {
-      executeGroupBindAction(lexiconSelection.groupId)
+    if (!hasContentTarget || lexiconSelection?.kind !== 'entry') {
       return
     }
 
@@ -669,9 +555,6 @@ export function TemplateEditorSidebar({
         ) : (
           sortedElements.map((element) => {
             const bindable = isLexiconEnabledElement(element)
-            const groupCount = bindable ? element.lexiconGroupIds?.length ?? 0 : 0
-            const elementGroupIds = new Set(bindable ? element.lexiconGroupIds ?? [] : [])
-            const bindingPopoverOpen = bindingPopoverElementId === element.id
             return (
               <div
                 key={element.id}
@@ -710,19 +593,13 @@ export function TemplateEditorSidebar({
 
                   const entryText = readDraggedEntryText(event)
                   const entryGroupId = readDraggedEntryGroupId(event)
-                  const groupId = readDraggedGroupId(event)
-                  if (!entryText && !groupId) {
+                  if (!entryText) {
                     return
                   }
 
                   event.preventDefault()
                   setDropTargetLayerId(null)
-                  if (entryText) {
-                    onApplyEntryToElement(element.id, entryText, entryGroupId, 'drag-drop')
-                    return
-                  }
-
-                  onBindGroupToElement(element.id, groupId, 'drag-drop')
+                  onApplyEntryToElement(element.id, entryText, entryGroupId, 'drag-drop')
                 }}
               >
                 <button
@@ -757,60 +634,6 @@ export function TemplateEditorSidebar({
                   </span>
                 </button>
                 <div className="layer-actions">
-                  {bindable ? (
-                    <div className="layer-binding-wrap">
-                      <button
-                        ref={(node) => {
-                          bindingButtonRefs.current[element.id] = node
-                        }}
-                        className={clsx('mini-button layer-icon-button', groupCount > 0 && 'active')}
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          setBindingPopoverElementId((current) => current === element.id ? null : element.id)
-                        }}
-                        title={groupCount > 0 ? `已绑定 ${groupCount} 个分组` : '绑定分组'}
-                        aria-label={groupCount > 0 ? `已绑定 ${groupCount} 个分组` : '绑定分组'}
-                      >
-                        <Link2 size={14} />
-                      </button>
-                      {bindingPopoverOpen && bindingPopoverPosition
-                        ? createPortal(
-                            <div
-                              ref={bindingPopoverRef}
-                              className="layer-binding-popover"
-                              style={{ top: `${bindingPopoverPosition.top}px`, left: `${bindingPopoverPosition.left}px` }}
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              <div className="layer-binding-popover-head">
-                                <strong>分组</strong>
-                                <span>{groupCount > 0 ? `${groupCount} 已绑` : '未绑'}</span>
-                              </div>
-                              <div className="layer-binding-popover-list">
-                                {lexiconGroups.length === 0 ? (
-                                  <p className="empty-note">还没有分组。</p>
-                                ) : (
-                                  lexiconGroups.map((group) => (
-                                    <label key={group.id} className="layer-binding-option">
-                                      <input
-                                        type="checkbox"
-                                        checked={elementGroupIds.has(group.id)}
-                                        onChange={() => onToggleGroupForElement(element.id, group.id)}
-                                      />
-                                      <span>
-                                        <strong>{group.name}</strong>
-                                        <small>{group.entryCount} 条</small>
-                                      </span>
-                                    </label>
-                                  ))
-                                )}
-                              </div>
-                            </div>,
-                            document.body,
-                          )
-                        : null}
-                    </div>
-                  ) : null}
                   <button className={clsx('mini-button layer-icon-button', element.hidden && 'active')} type="button" onClick={() => onToggleHidden(element.id)} title={element.hidden ? '显示元素' : '隐藏元素'} aria-label={element.hidden ? '显示元素' : '隐藏元素'}>
                     {element.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
                   </button>
@@ -890,7 +713,7 @@ export function TemplateEditorSidebar({
           setExpandedGroupIds([suggestion.groupId])
         }}
         onDoubleClick={() => {
-          if (hasBindingContext) {
+          if (hasContentTarget) {
             executeEntryApplyAction(suggestion)
           }
         }}
@@ -904,7 +727,7 @@ export function TemplateEditorSidebar({
     <>
       <div className="sidebar-tab-fixed sidebar-lexicon-fixed">
         <div className="sidebar-search-box">
-          <input value={entryQuery} onChange={(event) => setEntryQuery(event.target.value)} placeholder="搜索条目或分组" />
+          <input value={entryQuery} onChange={(event) => setEntryQuery(event.target.value)} placeholder="搜索条目或文件夹" />
           {entryQuery.trim().length > 0 ? (
             <button className="sidebar-search-clear" type="button" onClick={() => setEntryQuery('')} aria-label="清除搜索">
               <X size={12} />
@@ -916,8 +739,8 @@ export function TemplateEditorSidebar({
       <div className="sidebar-tab-scroll sidebar-lexicon-list">
         {activeLexiconGroups.length === 0 ? (
           <div className="sidebar-empty-state">
-            <strong>还没有分组</strong>
-            <span>先新增分组，再在这里维护条目。</span>
+            <strong>还没有文件夹</strong>
+            <span>先新增文件夹，再在这里维护条目。</span>
           </div>
         ) : filteredLexiconGroups.length === 0 ? (
           <div className="sidebar-empty-state">
@@ -926,9 +749,6 @@ export function TemplateEditorSidebar({
           </div>
         ) : (
           filteredLexiconGroups.map(({ group, entries }) => {
-            const boundCount = bindableSelectedElements.filter((element) => (element.lexiconGroupIds ?? []).includes(group.id)).length
-            const checked = hasBindingContext && bindableSelectedElements.length > 0 && boundCount === bindableSelectedElements.length
-            const partial = hasBindingContext && boundCount > 0 && boundCount < bindableSelectedElements.length
             const current = activeGroupId === group.id
             const expanded = expandedGroupIds.includes(group.id)
             const items = entries.map((entry) => ({
@@ -945,8 +765,6 @@ export function TemplateEditorSidebar({
                 <div
                   className={clsx(
                     'sidebar-manage-row',
-                    checked && 'active',
-                    partial && 'partial',
                     current && 'current',
                     entrySortDrag?.targetGroupId === group.id && entrySortDrag.anchorId === null && 'drop-target',
                     groupSortDrag?.anchorId === group.id && `drag-${groupSortDrag.placement}`,
@@ -982,8 +800,8 @@ export function TemplateEditorSidebar({
                     className="sidebar-sort-handle"
                     type="button"
                     draggable
-                    aria-label={`拖拽排序分组 ${group.name}`}
-                    title="拖拽调整分组顺序"
+                    aria-label={`拖拽排序文件夹 ${group.name}`}
+                    title="拖拽调整文件夹顺序"
                     onDragStart={(event: ReactDragEvent<HTMLButtonElement>) => {
                       event.dataTransfer.effectAllowed = 'move'
                       event.dataTransfer.setData('application/x-yibolabel-sort-group-id', group.id)
@@ -994,35 +812,18 @@ export function TemplateEditorSidebar({
                     <GripVertical size={14} />
                   </button>
                   <button
-                    className={clsx('sidebar-list-row', checked && 'active', partial && 'partial', current && 'current')}
+                    className={clsx('sidebar-list-row', current && 'current')}
                     type="button"
-                    draggable
-                    title="拖到画布元素可绑定此分组"
-                    onDragStart={(event: ReactDragEvent<HTMLButtonElement>) => {
-                      event.dataTransfer.effectAllowed = 'copy'
-                      event.dataTransfer.setData('application/x-yibolabel-group-id', group.id)
-                      event.dataTransfer.setData('text/plain', `yibolabel-group:${group.id}`)
-                      setLexiconDragPayload({ kind: 'group', groupId: group.id })
-                    }}
-                    onDragEnd={() => setLexiconDragPayload(null)}
+                    title="点击展开或收起文件夹"
                     onClick={() => {
                       onActiveGroupChange(group.id)
                       setLexiconSelection({ kind: 'group', groupId: group.id })
                       setExpandedGroupIds((currentIds) => (currentIds.includes(group.id) ? [] : [group.id]))
                     }}
-                    onDoubleClick={() => {
-                      if (hasBindingContext) {
-                        executeGroupBindAction(group.id)
-                      }
-                    }}
                   >
                     <span className="sidebar-list-copy">
                       <strong>{group.name}</strong>
                       <small>{group.entries.length} 条</small>
-                    </span>
-                    <span className="sidebar-list-meta">
-                      {partial ? <span>{boundCount}/{bindableSelectedElements.length}</span> : null}
-                      {hasBindingContext && checked ? <Check size={14} /> : null}
                     </span>
                   </button>
                 </div>
@@ -1030,7 +831,7 @@ export function TemplateEditorSidebar({
                   <div className="sidebar-group-entries">
                     {items.length === 0 ? (
                       <button className="sidebar-entry-empty-inline" type="button" onClick={() => onCreateEntry(group.id)}>
-                        {hasEntryQuery ? '此分组没有匹配条目' : '新增此分组条目'}
+                        {hasEntryQuery ? '此文件夹没有匹配条目' : '新增此文件夹条目'}
                       </button>
                     ) : (
                       items.map(renderLexiconEntryRow)
@@ -1044,43 +845,6 @@ export function TemplateEditorSidebar({
       </div>
 
       <div className="sidebar-tab-fixed sidebar-lexicon-actions">
-        <div className="sidebar-binding-toolbar sidebar-binding-toolbar-bottom">
-          <span className="sidebar-binding-title">绑定标记</span>
-          <div className="sidebar-binding-modes" aria-label="绑定显示范围">
-            <button
-              className={clsx(bindingOverlayEnabled && bindingOverlayScope === 'selected' && 'active')}
-              type="button"
-              onClick={() => {
-                if (bindingOverlayEnabled && bindingOverlayScope === 'selected') {
-                  onBindingOverlayEnabledChange(false)
-                  return
-                }
-
-                onBindingOverlayEnabledChange(true)
-                onBindingOverlayScopeChange('selected')
-              }}
-            >
-              {bindingOverlayEnabled && bindingOverlayScope === 'selected' ? <Check size={12} /> : null}
-              选中
-            </button>
-            <button
-              className={clsx(bindingOverlayEnabled && bindingOverlayScope === 'all' && 'active')}
-              type="button"
-              onClick={() => {
-                if (bindingOverlayEnabled && bindingOverlayScope === 'all') {
-                  onBindingOverlayEnabledChange(false)
-                  return
-                }
-
-                onBindingOverlayEnabledChange(true)
-                onBindingOverlayScopeChange('all')
-              }}
-            >
-              {bindingOverlayEnabled && bindingOverlayScope === 'all' ? <Check size={12} /> : null}
-              全部
-            </button>
-          </div>
-        </div>
         <div className="sidebar-lexicon-action-grid">
           <div className="sidebar-lexicon-primary-row">
             <button
@@ -1089,8 +853,8 @@ export function TemplateEditorSidebar({
               onClick={runSelectedLexiconAction}
               disabled={!canExecuteSelectedLexiconAction}
             >
-              {primaryLexiconAction?.kind === 'apply-entry' ? <Check size={12} /> : <Link2 size={12} />}
-              {selectedLexiconActionLabel}
+              <Check size={12} />
+              应用条目
             </button>
             <button
               className="mini-button sidebar-lexicon-undo-action"
@@ -1106,7 +870,7 @@ export function TemplateEditorSidebar({
           </div>
           <button className="mini-button" type="button" onClick={onCreateGroup}>
             <Plus size={12} />
-            分组
+            文件夹
           </button>
           <button
             className="mini-button"

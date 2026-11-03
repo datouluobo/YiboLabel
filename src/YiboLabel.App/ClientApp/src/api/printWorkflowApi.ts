@@ -23,14 +23,24 @@ export function deleteDocumentSpecPreset(id: string) {
   return deleteJson(`/api/document-spec-presets/${id}`)
 }
 
-export function fetchPrinterCalibrations(devicePath: string) {
-  return fetchJson<PrinterCalibrationRecord[]>(`/api/printer-calibrations?devicePath=${encodeURIComponent(devicePath)}`)
+export function fetchPrinterCalibrations(printTargetId: string, devicePath?: string | null) {
+  const query = new URLSearchParams({ printTargetId })
+  if (devicePath) {
+    query.set('devicePath', devicePath)
+  }
+
+  return fetchJson<PrinterCalibrationRecord[]>(`/api/printer-calibrations?${query.toString()}`)
 }
 
 export function savePrinterCalibration(request: SavePrinterCalibrationRequest) {
   return putJson<PrinterCalibrationRecord>('/api/printer-calibrations', request)
 }
 
-export function deletePrinterCalibration(devicePath: string, calibrationId: string) {
-  return deleteJson(`/api/printer-calibrations/${encodeURIComponent(calibrationId)}?devicePath=${encodeURIComponent(devicePath)}`)
+export function deletePrinterCalibration(printTargetId: string, calibrationId: string, devicePath?: string | null) {
+  const query = new URLSearchParams({ printTargetId })
+  if (devicePath) {
+    query.set('devicePath', devicePath)
+  }
+
+  return deleteJson(`/api/printer-calibrations/${encodeURIComponent(calibrationId)}?${query.toString()}`)
 }

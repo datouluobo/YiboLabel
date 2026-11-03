@@ -45,10 +45,12 @@ public sealed class PrintWorkflowStoreTests : IDisposable
     {
         var calibrationStore = new PrinterCalibrationStore(CreateTemplateStore());
         var devicePath = @"\\?\usb#vid_28e9&pid_0285#test";
+        var printTargetId = "vendor-usb:test";
 
         var first = await calibrationStore.SaveAsync(new SavePrinterCalibrationRequest
         {
             DevicePath = devicePath,
+            PrintTargetId = printTargetId,
             PrinterName = "HB-Q2",
             State = "calibrated",
             Label = "当前打印机校准",
@@ -62,6 +64,7 @@ public sealed class PrintWorkflowStoreTests : IDisposable
         var second = await calibrationStore.SaveAsync(new SavePrinterCalibrationRequest
         {
             DevicePath = devicePath,
+            PrintTargetId = printTargetId,
             PrinterName = "HB-Q2",
             State = "calibrated",
             Label = "备用方案",
@@ -72,14 +75,14 @@ public sealed class PrintWorkflowStoreTests : IDisposable
             PrintInvert = false
         }, CancellationToken.None);
 
-        var saved = await calibrationStore.ListAsync(devicePath, CancellationToken.None);
+        var saved = await calibrationStore.ListAsync(printTargetId, devicePath, CancellationToken.None);
         Assert.Equal(2, saved.Count);
-        Assert.Contains(saved, item => item.Id == first.Id && item.Label == "当前打印机校准");
+        Assert.Contains(saved, item => item.Id == first.Id && item.Label == "当前打印机校准" && item.PrintTargetId == printTargetId);
         Assert.Contains(saved, item => item.Id == second.Id && item.Label == "备用方案");
 
-        var deleted = await calibrationStore.DeleteAsync(devicePath, first.Id, CancellationToken.None);
+        var deleted = await calibrationStore.DeleteAsync(printTargetId, devicePath, first.Id, CancellationToken.None);
         Assert.True(deleted);
-        var remaining = await calibrationStore.ListAsync(devicePath, CancellationToken.None);
+        var remaining = await calibrationStore.ListAsync(printTargetId, devicePath, CancellationToken.None);
         Assert.Single(remaining);
         Assert.Equal(second.Id, remaining[0].Id);
     }

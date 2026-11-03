@@ -14,9 +14,35 @@ import type { LabelDocument } from '../types'
 export const recentClosedTabLimit = 8
 
 export function serializeTabSnapshot(tab: Pick<EditorTab, 'document'>) {
+  const document = createTemplateSnapshotDocument(tab.document)
+
   return JSON.stringify({
-    document: normalizeDocument(tab.document),
+    document,
   })
+}
+
+export function createTemplateSnapshotDocument(source: LabelDocument) {
+  const document = normalizeDocument(source)
+  document.printerDevicePath = null
+  document.printTargetId = null
+  document.copies = 1
+  document.darkness = 8
+  document.printRotation = 0
+  document.printInvert = false
+  document.printOffsetXMm = 0
+  document.printOffsetYMm = 0
+  document.systemPrintPaperKind = 'label'
+  document.systemPrintMarginMm = 0
+  document.systemPrintScaleMode = 'actual'
+  document.systemPrintOrientation = 'auto'
+  document.calibrationPrinterDevicePath = null
+  document.calibrationPrintTargetId = null
+  document.calibrationProfileId = null
+  document.printCalibrationState = 'unset'
+  document.printCalibrationLabel = null
+  document.lastPrintCheckSignature = null
+
+  return document
 }
 
 export function createEditorTab(

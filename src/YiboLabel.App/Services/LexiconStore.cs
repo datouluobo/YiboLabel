@@ -478,11 +478,11 @@ public sealed class LexiconStore
     private static string ResolveDataRoot()
     {
         var repoData = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data"));
-        if (Directory.Exists(Path.GetDirectoryName(repoData) ?? string.Empty))
+        if (File.Exists(Path.Combine(repoData, "lexicons.json")))
         {
             return repoData;
         }
 
-        return Path.Combine(AppContext.BaseDirectory, "data");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YiboLabel", "data");
     }
 }

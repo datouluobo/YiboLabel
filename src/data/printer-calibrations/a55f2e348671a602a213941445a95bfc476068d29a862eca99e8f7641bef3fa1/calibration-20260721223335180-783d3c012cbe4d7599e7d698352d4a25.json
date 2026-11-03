@@ -3,7 +3,7 @@
   "id": "calibration-20260721223335180-783d3c012cbe4d7599e7d698352d4a25",
   "devicePath": "\\\\?\\usb#vid_28e9\u0026pid_0285#00000000011a#{a5dcbf10-6530-11d2-901f-00c04fb951ed}",
   "printerName": "HB-Q2",
-  "isDefault": true,
+  "isDefault": false,
   "state": "calibrated",
   "label": "1",
   "printOffsetXMm": 0,
@@ -11,5 +11,5 @@
   "printRotation": 270,
   "darkness": 8,
   "printInvert": true,
-  "updatedAt": "2026-07-21T22:35:14.75623+08:00"
+  "updatedAt": "2026-07-22T14:25:11.4138687+08:00"
 }

@@ -12,9 +12,22 @@ namespace YiboLabel.App.Services;
 
 public sealed class TsplBuilder
 {
-    private const double PrinterDpi = 203.0;
+    public const double PrinterDpi = 203.0;
     private const double PointsPerInch = 72.0;
     private const double DotsPerMillimeter = PrinterDpi / 25.4;
+
+    public Bitmap RenderBitmap(LabelDocument document)
+    {
+        var widthDots = Math.Max(8, ToDots(document.WidthMm));
+        var heightDots = Math.Max(8, ToDots(document.HeightMm));
+        var bitmap = RenderDocumentBitmap(document, widthDots, heightDots);
+        if (document.PrintInvert)
+        {
+            InvertBitmap(bitmap);
+        }
+
+        return bitmap;
+    }
 
     public byte[] Build(LabelDocument document)
     {
@@ -35,20 +48,20 @@ public sealed class TsplBuilder
         return stream.ToArray();
     }
 
-    private static void WriteRasterizedDocument(BinaryWriter writer, LabelDocument document)
+    private void WriteRasterizedDocument(BinaryWriter writer, LabelDocument document)
     {
-        var widthDots = Math.Max(8, ToDots(document.WidthMm));
-        var heightDots = Math.Max(8, ToDots(document.HeightMm));
-        var rendered = RenderDocumentToBitmapPayload(document, widthDots, heightDots);
+        using var bitmap = RenderBitmap(document);
+        var widthBytes = Math.Max(1, (int)Math.Ceiling(bitmap.Width / 8d));
+        var rendered = new BitmapPayload(widthBytes, bitmap.Height, ConvertBitmapToMonoPayload(bitmap, widthBytes, threshold: 180, setBitsForLightPixels: true));
 
         WriteLine(writer, $"BITMAP 0,0,{rendered.WidthBytes},{rendered.HeightDots},0,");
         writer.Write(rendered.Payload);
         writer.Write(Encoding.ASCII.GetBytes("\r\n"));
     }
 
-    private static BitmapPayload RenderDocumentToBitmapPayload(LabelDocument document, int widthDots, int heightDots)
+    private static Bitmap RenderDocumentBitmap(LabelDocument document, int widthDots, int heightDots)
     {
-        using var canvas = new Bitmap(widthDots, heightDots, PixelFormat.Format24bppRgb);
+        var canvas = new Bitmap(widthDots, heightDots, PixelFormat.Format24bppRgb);
         canvas.SetResolution((float)PrinterDpi, (float)PrinterDpi);
         using (var graphics = Graphics.FromImage(canvas))
         {
@@ -67,8 +80,7 @@ public sealed class TsplBuilder
         }
 
         ApplyPrintRotation(canvas, document.PrintRotation);
-        var widthBytes = Math.Max(1, (int)Math.Ceiling(canvas.Width / 8d));
-        return new BitmapPayload(widthBytes, canvas.Height, ConvertBitmapToMonoPayload(canvas, widthBytes, threshold: 180, invertBits: document.PrintInvert));
+        return canvas;
     }
 
     private static void DrawElement(Graphics graphics, LabelElement element, double offsetXMillimeters, double offsetYMillimeters)
@@ -251,7 +263,7 @@ public sealed class TsplBuilder
             imageAttributes);
     }
 
-    private static byte[] ConvertBitmapToMonoPayload(Bitmap canvas, int stride, int threshold, bool invertBits)
+    private static byte[] ConvertBitmapToMonoPayload(Bitmap canvas, int stride, int threshold, bool setBitsForLightPixels)
     {
         var payload = new byte[stride * canvas.Height];
         for (var y = 0; y < canvas.Height; y++)
@@ -260,7 +272,7 @@ public sealed class TsplBuilder
             {
                 var pixel = canvas.GetPixel(x, y);
                 var luminance = (pixel.R * 0.299) + (pixel.G * 0.587) + (pixel.B * 0.114);
-                var shouldSetBit = invertBits ? luminance >= threshold : luminance < threshold;
+                var shouldSetBit = setBitsForLightPixels ? luminance >= threshold : luminance < threshold;
                 if (!shouldSetBit)
                 {
                     continue;
@@ -288,6 +300,18 @@ public sealed class TsplBuilder
         if (flipType != RotateFlipType.RotateNoneFlipNone)
         {
             canvas.RotateFlip(flipType);
+        }
+    }
+
+    private static void InvertBitmap(Bitmap canvas)
+    {
+        for (var y = 0; y < canvas.Height; y++)
+        {
+            for (var x = 0; x < canvas.Width; x++)
+            {
+                var pixel = canvas.GetPixel(x, y);
+                canvas.SetPixel(x, y, Color.FromArgb(pixel.A, 255 - pixel.R, 255 - pixel.G, 255 - pixel.B));
+            }
         }
     }
 

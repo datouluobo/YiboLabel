@@ -127,10 +127,6 @@ export function TemplatePreviewPanel({
             <dd>{new Date(previewTemplate.updatedAt).toLocaleString()}</dd>
           </div>
           <div>
-            <dt>打印机</dt>
-            <dd>{previewTemplate.document.printerDevicePath?.trim() || '未指定'}</dd>
-          </div>
-          <div>
             <dt>纸张来源</dt>
             <dd>{previewTemplate.document.sourceSpecName?.trim() || '未指定'}</dd>
           </div>

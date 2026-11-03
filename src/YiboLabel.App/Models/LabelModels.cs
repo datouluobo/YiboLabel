@@ -102,6 +102,8 @@ public sealed class LabelDocument
 
     public string? PrinterDevicePath { get; init; }
 
+    public string? PrintTargetId { get; init; }
+
     public int Copies { get; init; } = 1;
 
     public double Darkness { get; init; } = 8;
@@ -116,7 +118,17 @@ public sealed class LabelDocument
 
     public double PrintOffsetYMm { get; init; }
 
+    public string SystemPrintPaperKind { get; init; } = "label";
+
+    public double SystemPrintMarginMm { get; init; }
+
+    public string SystemPrintScaleMode { get; init; } = "actual";
+
+    public string SystemPrintOrientation { get; init; } = "auto";
+
     public string? CalibrationPrinterDevicePath { get; init; }
+
+    public string? CalibrationPrintTargetId { get; init; }
 
     public string? CalibrationProfileId { get; init; }
 
@@ -151,10 +163,6 @@ public abstract class LabelElement
     public bool Hidden { get; init; }
 
     public int? ZIndex { get; init; }
-
-    public List<string> LexiconGroupIds { get; init; } = [];
-
-    public string? DefaultLexiconGroupId { get; init; }
 }
 
 public sealed class TextElement : LabelElement
@@ -219,15 +227,53 @@ public sealed class PrinterEndpoint
 {
     public required string Id { get; init; }
 
+    public required string TargetId { get; init; }
+
     public required string DisplayName { get; init; }
 
-    public required string DevicePath { get; init; }
+    public string? DevicePath { get; init; }
+
+    public string? QueueName { get; init; }
+
+    public required string ChannelKind { get; init; }
+
+    public required string Identity { get; init; }
+
+    public required PrintTargetCapabilities Capabilities { get; init; }
+
+    public required PrintTargetStatus Status { get; init; }
 
     public string DriverName { get; init; } = "USB Direct";
 
     public bool IsAvailable { get; init; }
 
     public string StatusMessage { get; init; } = "状态未知";
+}
+
+public sealed class PrintTargetCapabilities
+{
+    public required List<string> OutputFormats { get; init; }
+
+    public required List<int> Dpi { get; init; }
+
+    public required List<string> PaperKinds { get; init; }
+
+    public bool SupportsRawTspl { get; init; }
+
+    public bool SupportsBitmap { get; init; }
+
+    public bool SupportsPdf { get; init; }
+
+    public bool SupportsCalibration { get; init; }
+}
+
+public sealed class PrintTargetStatus
+{
+    public required string State { get; init; }
+
+    public required string Message { get; init; }
+
+    public string? Detail { get; init; }
 }
 
 public sealed class PrintDiagnosticReport
@@ -312,6 +358,8 @@ public sealed class PrinterCalibrationRecord
 
     public required string DevicePath { get; init; }
 
+    public string? PrintTargetId { get; init; }
+
     public required string PrinterName { get; init; }
 
     public bool IsDefault { get; init; }
@@ -338,6 +386,8 @@ public sealed class SavePrinterCalibrationRequest
     public string? Id { get; init; }
 
     public required string DevicePath { get; init; }
+
+    public required string PrintTargetId { get; init; }
 
     public required string PrinterName { get; init; }
 
@@ -379,16 +429,28 @@ public sealed class PrintRequest
 {
     public required LabelDocument Document { get; init; }
 
+    public string? PrintTargetIdOverride { get; init; }
+
     public string? DevicePathOverride { get; init; }
 }
 
 public sealed class PrintResult
 {
+    public required string PrintTargetId { get; init; }
+
+    public required string ChannelKind { get; init; }
+
+    public required string DisplayName { get; init; }
+
     public required string DevicePath { get; init; }
 
     public required int Copies { get; init; }
 
     public required string TsplPath { get; init; }
+
+    public required string OutputKind { get; init; }
+
+    public required string OutputFormat { get; init; }
 
     public required string AgentOutput { get; init; }
 }

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "calibration-20260722163534300-3fe0dae27eee47a586888da2bcf3d8b3",
+  "devicePath": "\\\\?\\usb#vid_28e9\u0026pid_0285#00000000011a#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}",
+  "printTargetId": "vendor-usb:9468271d69862a09",
+  "printerName": "HB-Q2(USB)",
+  "isDefault": true,
+  "state": "calibrated",
+  "label": "\u672A\u8BBE\u7F6E",
+  "printOffsetXMm": 0,
+  "printOffsetYMm": 0,
+  "printRotation": 0,
+  "darkness": 8,
+  "printInvert": false,
+  "updatedAt": "2026-07-22T16:35:34.3144461+08:00"
+}

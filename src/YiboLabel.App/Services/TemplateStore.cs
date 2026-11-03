@@ -402,6 +402,10 @@ public sealed class TemplateStore
                 PrintInvert = false,
                 PrintOffsetXMm = 0,
                 PrintOffsetYMm = 0,
+                SystemPrintPaperKind = "label",
+                SystemPrintMarginMm = 0,
+                SystemPrintScaleMode = "actual",
+                SystemPrintOrientation = "auto",
                 Elements =
                 [
                     new TextElement
@@ -468,12 +472,12 @@ public sealed class TemplateStore
     private static string ResolveDataRoot()
     {
         var repoData = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data"));
-        if (Directory.Exists(Path.GetDirectoryName(repoData) ?? string.Empty))
+        if (Directory.Exists(Path.Combine(repoData, "templates")))
         {
             return repoData;
         }
 
-        return Path.Combine(AppContext.BaseDirectory, "data");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YiboLabel", "data");
     }
 }
 
@@ -488,19 +492,25 @@ file static class LabelDocumentExtensions
             HeightMm = document.HeightMm,
             SourceSpecId = document.SourceSpecId,
             SourceSpecName = document.SourceSpecName,
-            PrinterDevicePath = document.PrinterDevicePath,
-            Copies = document.Copies,
-            Darkness = document.Darkness,
+            PrintTargetId = null,
+            PrinterDevicePath = null,
+            Copies = 1,
+            Darkness = 8,
             GapMm = document.GapMm,
-            PrintRotation = document.PrintRotation,
-            PrintInvert = document.PrintInvert,
-            PrintOffsetXMm = document.PrintOffsetXMm,
-            PrintOffsetYMm = document.PrintOffsetYMm,
-            CalibrationPrinterDevicePath = document.CalibrationPrinterDevicePath,
-            CalibrationProfileId = document.CalibrationProfileId,
-            PrintCalibrationState = document.PrintCalibrationState,
-            PrintCalibrationLabel = document.PrintCalibrationLabel,
-            LastPrintCheckSignature = document.LastPrintCheckSignature,
+            PrintRotation = 0,
+            PrintInvert = false,
+            PrintOffsetXMm = 0,
+            PrintOffsetYMm = 0,
+            SystemPrintPaperKind = "label",
+            SystemPrintMarginMm = 0,
+            SystemPrintScaleMode = "actual",
+            SystemPrintOrientation = "auto",
+            CalibrationPrinterDevicePath = null,
+            CalibrationPrintTargetId = null,
+            CalibrationProfileId = null,
+            PrintCalibrationState = null,
+            PrintCalibrationLabel = null,
+            LastPrintCheckSignature = null,
             Elements = document.Elements
         };
     }

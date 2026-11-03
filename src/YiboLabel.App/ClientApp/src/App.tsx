@@ -11,7 +11,6 @@ import {
 } from 'react'
 import clsx from 'clsx'
 import './App.css'
-import './styles/floating-panels.css'
 import { fetchAppState, fetchPrinters } from './api/appStateApi'
 import {
   fetchLexiconGroups,
@@ -36,6 +35,7 @@ import { ExportDialog, type ExportDialogOptions } from './components/ExportDialo
 import { PendingSavesDialog } from './components/PendingSavesDialog'
 import { DocumentSpecPanel, PrintCalibrationPanel, PrintCheckSurface } from './components/PrintWorkflowPanels'
 import { AboutDialog } from './components/AboutSurface'
+import { AppCommandDialog, type AppCommandDialogState } from './components/AppCommandDialog'
 import { TemplateEditorSidebar } from './components/TemplateEditorSidebar'
 import { TemplatePreviewPanel } from './components/TemplatePreviewPanel'
 import { UnsavedChangesDialog } from './components/UnsavedChangesDialog'
@@ -134,7 +134,9 @@ import type {
   LabelTemplateSummary,
   LexiconGroupSummary,
   PrinterCalibrationRecord,
+  PrinterEndpoint,
   RenameTemplateRequest,
+  TextElement,
 } from './types'
 
 const baseCanvasScale = 16
@@ -142,9 +144,228 @@ const githubUrl = 'https://github.com/datouluobo/YiboLabel'
 const fallbackAppVersion = import.meta.env.VITE_APP_VERSION ?? null
 const emptySelectionIds: string[] = []
 const emptyHistoryState: EditorTab['history'] = { past: [], future: [] }
+const printPreferenceStorageKey = 'yibolabel.printPreference.v1'
+const demoScenario = new URLSearchParams(window.location.search).get('demoScenario')
+const templateToPdfDemoScenario = 'template-to-pdf'
+const buildTemplateToPdfDemoScenario = 'build-template-to-system-pdf'
+const demoSourceTemplateName = '双层100'
+const demoTemplateName = '精品咖啡标签'
+const demoInitialCompanyName = '咖啡演示商户'
+const demoCompanyName = '精品咖啡商户'
+const demoInitialQuantity = '120 袋'
+const demoQuantity = '300 袋'
 type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 type LayerAction = 'front' | 'back' | 'forward' | 'backward'
+
+type PrintPreference = {
+  targetId: string | null
+  devicePath: string | null
+}
+
+function isTemplateToPdfDemo() {
+  return demoScenario === templateToPdfDemoScenario
+}
+
+function isBuildTemplateToPdfDemo() {
+  return demoScenario === buildTemplateToPdfDemoScenario
+}
+
+function isDemoScenario() {
+  return isTemplateToPdfDemo() || isBuildTemplateToPdfDemo()
+}
+
+function findTextElement(document: LabelDocument, text: string): TextElement | null {
+  return document.elements.find((element): element is TextElement => element.type === 'text' && element.text === text) ?? null
+}
+
+function createCoffeeDemoDocument(document: LabelDocument): LabelDocument {
+  const textReplacements = new Map([
+    ['武汉壹博天下机电有限公司', demoInitialCompanyName],
+    ['双层硅胶玻布风管', '云南小粒咖啡豆'],
+    ['（100mm）102*107', '中度烘焙 · 250 g'],
+    ['24米（6卷）', demoInitialQuantity],
+  ])
+  let barcodeIndex = 0
+
+  return normalizeDocument({
+    ...document,
+    name: demoTemplateName,
+    elements: document.elements.map((element) => {
+      if (element.type === 'text') {
+        return {
+          ...element,
+          text: textReplacements.get(element.text) ?? element.text,
+        }
+      }
+
+      if (element.type === 'barcode') {
+        const value = barcodeIndex++ === 0 ? 'COF26080201' : 'COF-YNN-250-M'
+        return { ...element, value }
+      }
+
+      return element
+    }),
+  })
+}
+
+function createCoffeeDemoBlankDocument(): LabelDocument {
+  return normalizeDocument({
+    ...createBlankDocument(demoTemplateName),
+    name: demoTemplateName,
+    widthMm: 70,
+    heightMm: 50,
+    sourceSpecId: null,
+    sourceSpecName: null,
+    elements: [],
+  })
+}
+
+function appendDemoElement(document: LabelDocument, type: LabelElement['type'], seed: Partial<LabelElement>): LabelDocument {
+  return normalizeDocument({
+    ...document,
+    elements: [...document.elements, createElement(type, document, seed)],
+  })
+}
+
+type CoffeeDemoLayoutStep = {
+  document: LabelDocument
+  selectedElementId: string
+  stage: string
+}
+
+function createCoffeeDemoFrameSteps(document: LabelDocument): CoffeeDemoLayoutStep[] {
+  let next = document
+  const steps: CoffeeDemoLayoutStep[] = []
+  const append = (type: LabelElement['type'], seed: Partial<LabelElement>) => {
+    next = appendDemoElement(next, type, seed)
+    steps.push({ document: next, selectedElementId: next.elements.at(-1)?.id ?? '', stage: '新增版式元素' })
+  }
+  const typeText = (name: string, text: string, seed: Partial<TextElement>) => {
+    next = appendDemoElement(next, 'text', { ...seed, name, text: '' })
+    const elementId = next.elements.at(-1)?.id ?? ''
+    steps.push({ document: next, selectedElementId: elementId, stage: '编辑元素文本' })
+    for (const character of text) {
+      next = normalizeDocument({
+        ...next,
+        elements: next.elements.map((element) => element.id === elementId && element.type === 'text'
+          ? { ...element, text: `${element.text}${character}` }
+          : element),
+      })
+      steps.push({ document: next, selectedElementId: elementId, stage: '编辑元素文本' })
+    }
+  }
+  const labels = [
+    ['采购单号：', 3, 9],
+    ['物料名称：', 3, 19],
+    ['物料规格：', 3, 25],
+    ['物料数量：', 3, 31],
+    ['物料编码：', 3, 39],
+  ] as const
+
+  typeText('公司名称', '公司名称', { x: 9, y: 1.2, width: 51, height: 5.6, fontSize: 12, bold: false, align: 'left' })
+  for (const [text, x, y] of labels) {
+    typeText(text, text, { x, y, width: 18, height: 5, fontSize: 10, bold: false, align: 'left' })
+  }
+  for (const y of [17.4, 23.8, 30.2, 36.3]) {
+    append('line', { name: '分隔线', x: 3.1, y, width: 63.9, height: 0.8, thickness: 1 })
+  }
+  return steps
+}
+
+type CoffeeDemoFillStep = {
+  document: LabelDocument
+  selectedElementId: string
+  stage: string
+}
+
+function createCoffeeDemoFillSteps(document: LabelDocument): CoffeeDemoFillStep[] {
+  let next = document
+  const steps: CoffeeDemoFillStep[] = []
+  const append = (stage: string, type: LabelElement['type'], seed: Partial<LabelElement>) => {
+    next = appendDemoElement(next, type, seed)
+    steps.push({ document: next, selectedElementId: next.elements.at(-1)?.id ?? '', stage })
+  }
+
+  const companyElement = findTextElement(next, '公司名称')
+  if (companyElement) {
+    next = normalizeDocument({
+      ...next,
+      elements: next.elements.map((element) => element.id === companyElement.id ? { ...element, text: demoCompanyName } : element),
+    })
+    steps.push({ document: next, selectedElementId: companyElement.id, stage: '填充公司名称' })
+  }
+  append('填充采购单号', 'barcode', { name: '采购单号条码', value: 'COF26080201', x: 22.6, y: 6.8, width: 43.7, height: 10.4, symbology: '128', showHumanReadable: true, textPosition: 'bottom', humanReadableFontSize: 12, humanReadableFontFamily: defaultFontFamily })
+  append('填充物料名称', 'text', { name: '物料名称', text: '云南小粒咖啡豆', x: 28.3, y: 19.1, width: 25.4, height: 4.5, fontSize: 9, bold: false, align: 'left' })
+  append('填充物料规格', 'text', { name: '物料规格', text: '中度烘焙 · 250 g', x: 28.3, y: 25.3, width: 30.9, height: 4.5, fontSize: 9, bold: false, align: 'left' })
+  append('填充物料数量', 'text', { name: '物料数量', text: '300 袋', x: 28.3, y: 32, width: 24.8, height: 4.2, fontSize: 9, bold: false, align: 'left' })
+  append('填充物料编码', 'barcode', { name: '物料编码条码', value: 'COF-YNN-250-M', x: 25.6, y: 38.1, width: 37.9, height: 10, symbology: '128', showHumanReadable: true, textPosition: 'bottom', humanReadableFontSize: 12, humanReadableFontFamily: defaultFontFamily })
+  return steps
+}
+
+function createDemoLexiconLibrary(): LexiconLibrary {
+  const timestamp = '2026-08-02T09:00:00.000Z'
+  return {
+    schemaVersion: 1,
+    lexicons: [
+      {
+        id: 'demo-coffee-data',
+        name: '咖啡示例数据',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        groups: [
+          { id: 'demo-coffee-records', lexiconId: 'demo-coffee-data', name: '咖啡标签记录', createdAt: timestamp, updatedAt: timestamp, entries: [{ id: 'demo-coffee-record-1', text: '云南小粒咖啡豆 · 300 袋', createdAt: timestamp, updatedAt: timestamp }] },
+          { id: 'demo-coffee-products', lexiconId: 'demo-coffee-data', name: '品名', createdAt: timestamp, updatedAt: timestamp, entries: [{ id: 'demo-coffee-product-1', text: '云南小粒咖啡豆', createdAt: timestamp, updatedAt: timestamp }, { id: 'demo-coffee-product-2', text: '日晒拼配咖啡豆', createdAt: timestamp, updatedAt: timestamp }] },
+          { id: 'demo-coffee-batches', lexiconId: 'demo-coffee-data', name: '批次', createdAt: timestamp, updatedAt: timestamp, entries: [{ id: 'demo-coffee-batch-1', text: 'COF-260802-A', createdAt: timestamp, updatedAt: timestamp }, { id: 'demo-coffee-batch-2', text: 'COF-260802-B', createdAt: timestamp, updatedAt: timestamp }] },
+        ],
+      },
+    ],
+  }
+}
+
+function createDemoTemplateSummaries(source?: LabelTemplateSummary): LabelTemplateSummary[] {
+  const timestamp = '2026-08-02T09:00:00.000Z'
+  const coffeeTemplate: LabelTemplateSummary = source
+    ? { ...source, name: demoTemplateName, elementCount: 15 }
+    : { id: 'demo-template-coffee', name: demoTemplateName, sortOrder: 1, createdAt: timestamp, updatedAt: timestamp, widthMm: 70, heightMm: 50, elementCount: 15 }
+  return [
+    coffeeTemplate,
+    { ...coffeeTemplate, id: 'demo-template-cold-brew', name: '冷萃咖啡标签', sortOrder: 2, widthMm: 60, heightMm: 40, elementCount: 11 },
+    { ...coffeeTemplate, id: 'demo-template-stock', name: '咖啡豆入库标签', sortOrder: 3, widthMm: 70, heightMm: 50, elementCount: 12 },
+  ]
+}
+
+function wait(milliseconds: number) {
+  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds))
+}
+
+function reportDemoProgress(stage: string) {
+  const webview = (window as typeof window & {
+    chrome?: { webview?: { postMessage: (message: unknown) => void } }
+  }).chrome?.webview
+  webview?.postMessage({ type: 'demo-progress', stage })
+}
+
+function readPrintPreference(): PrintPreference {
+  try {
+    const raw = window.localStorage.getItem(printPreferenceStorageKey)
+    if (!raw) {
+      return { targetId: null, devicePath: null }
+    }
+
+    const parsed = JSON.parse(raw) as Partial<PrintPreference>
+    return {
+      targetId: typeof parsed.targetId === 'string' && parsed.targetId.trim() ? parsed.targetId.trim() : null,
+      devicePath: typeof parsed.devicePath === 'string' && parsed.devicePath.trim() ? parsed.devicePath.trim() : null,
+    }
+  } catch {
+    return { targetId: null, devicePath: null }
+  }
+}
+
+function writePrintPreference(preference: PrintPreference) {
+  window.localStorage.setItem(printPreferenceStorageKey, JSON.stringify(preference))
+}
 
 type MoveInteraction = {
   mode: 'move'
@@ -195,17 +416,19 @@ export default function App() {
   const [templates, setTemplates] = useState<LabelTemplateSummary[]>([])
   const [documentSpecPresets, setDocumentSpecPresets] = useState<DocumentSpecPresetSummary[]>([])
   const [printerCalibrationProfiles, setPrinterCalibrationProfiles] = useState<PrinterCalibrationRecord[]>([])
-  const [loadedCalibrationDevicePath, setLoadedCalibrationDevicePath] = useState<string | null>(null)
+  const [loadedCalibrationTargetId, setLoadedCalibrationTargetId] = useState<string | null>(null)
+  const [selectedPrintTargetId, setSelectedPrintTargetId] = useState<string | null>(() => readPrintPreference().targetId)
+  const [selectedPrinterDevicePath, setSelectedPrinterDevicePath] = useState<string | null>(() => readPrintPreference().devicePath)
   const [templateQuery, setTemplateQuery] = useState('')
   const [lexiconGroups, setLexiconGroups] = useState<LexiconGroupSummary[]>([])
   const [lexiconLibrary, setLexiconLibrary] = useState<LexiconLibrary>({ schemaVersion: 1, lexicons: [] })
   const [activeLexiconId, setActiveLexiconId] = useState<string | null>(null)
-  const [bindingOverlayEnabled, setBindingOverlayEnabled] = useState(false)
-  const [bindingOverlayScope, setBindingOverlayScope] = useState<'selected' | 'all'>('selected')
   const [activeSidebarGroupId, setActiveSidebarGroupId] = useState<string | null>(null)
+  const [demoLexiconSelection, setDemoLexiconSelection] = useState<{ groupId: string; entryId: string } | null>(null)
   const [lastLexiconAction, setLastLexiconAction] = useState<LexiconActionRecord | null>(null)
   const [tabs, setTabs] = useState<EditorTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
+  const [approvedPrintCheckSignatures, setApprovedPrintCheckSignatures] = useState<Record<string, string>>({})
   const [activeSurface, setActiveSurface] = useState<WorkspaceSurface>('editor')
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('elements')
   const [activeEditorPanel, setActiveEditorPanel] = useState<EditorPanelMode>('inspector')
@@ -224,6 +447,7 @@ export default function App() {
   const [showAboutDialog, setShowAboutDialog] = useState(false)
   const [exportOptions, setExportOptions] = useState<ExportDialogOptions>({ format: 'pdf', pdfPaperMode: 'label' })
   const [unsavedDialog, setUnsavedDialog] = useState<UnsavedDialogState | null>(null)
+  const [commandDialog, setCommandDialog] = useState<AppCommandDialogState | null>(null)
   const [pendingSavesOpen, setPendingSavesOpen] = useState(false)
   const [exitReviewQueue, setExitReviewQueue] = useState<string[]>([])
   const [hostCloseRequestPending, setHostCloseRequestPending] = useState(false)
@@ -245,6 +469,8 @@ export default function App() {
   const canvasWrapRef = useRef<HTMLDivElement | null>(null)
   const tabsRef = useRef<EditorTab[]>([])
   const allowImmediateCloseRef = useRef(false)
+  const commandDialogResolveRef = useRef<((value: string | null) => void) | null>(null)
+  const demoScenarioStartedRef = useRef(false)
   const fallbackDocument = useMemo(() => createBlankDocument(), [])
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId) ?? null, [activeTabId, tabs])
   const hasActiveTab = activeTab !== null
@@ -258,6 +484,50 @@ export default function App() {
   useEffect(() => {
     documentRef.current = labelDocument
   }, [labelDocument])
+
+  const openCommandDialog = useCallback((state: AppCommandDialogState) => {
+    commandDialogResolveRef.current?.(null)
+    return new Promise<string | null>((resolve) => {
+      commandDialogResolveRef.current = resolve
+      setCommandDialog(state)
+    })
+  }, [])
+
+  const requestText = useCallback((title: string, initialValue = '', message?: string) => (
+    openCommandDialog({
+      kind: 'prompt',
+      title,
+      message,
+      initialValue,
+      confirmLabel: '确认',
+      cancelLabel: '取消',
+    })
+  ), [openCommandDialog])
+
+  const requestConfirmation = useCallback((title: string, message?: string, options?: { danger?: boolean; confirmLabel?: string }) => (
+    openCommandDialog({
+      kind: 'confirm',
+      title,
+      message,
+      danger: options?.danger,
+      confirmLabel: options?.confirmLabel ?? '确认',
+      cancelLabel: '取消',
+    }).then((value) => value !== null)
+  ), [openCommandDialog])
+
+  const handleCommandDialogConfirm = useCallback((value: string) => {
+    const resolve = commandDialogResolveRef.current
+    commandDialogResolveRef.current = null
+    setCommandDialog(null)
+    resolve?.(value)
+  }, [])
+
+  const handleCommandDialogCancel = useCallback(() => {
+    const resolve = commandDialogResolveRef.current
+    commandDialogResolveRef.current = null
+    setCommandDialog(null)
+    resolve?.(null)
+  }, [])
 
   useEffect(() => {
     historyRef.current = history
@@ -294,7 +564,15 @@ export default function App() {
 
   useEffect(() => {
     if (tabs.length === 0) {
+      if (isTemplateToPdfDemo()) {
+        return
+      }
+
       window.localStorage.removeItem(workspaceStorageKey)
+      return
+    }
+
+    if (isTemplateToPdfDemo()) {
       return
     }
 
@@ -338,9 +616,25 @@ export default function App() {
     [selectedElements],
   )
   const currentPrinter = useMemo(() => {
-    const devicePath = labelDocument.printerDevicePath ?? appState?.printers[0]?.devicePath
-    return appState?.printers.find((printer) => printer.devicePath === devicePath) ?? null
-  }, [appState?.printers, labelDocument.printerDevicePath])
+    const printers = appState?.printers ?? []
+    if (selectedPrintTargetId) {
+      const target = printers.find((printer) => printer.targetId === selectedPrintTargetId || printer.id === selectedPrintTargetId)
+      if (target) {
+        return target
+      }
+      return null
+    }
+
+    if (selectedPrinterDevicePath) {
+      const legacyTarget = printers.find((printer) => printer.devicePath === selectedPrinterDevicePath)
+      if (legacyTarget) {
+        return legacyTarget
+      }
+      return null
+    }
+
+    return printers[0] ?? null
+  }, [appState?.printers, selectedPrintTargetId, selectedPrinterDevicePath])
   const activeSourcePreset = useMemo(
     () => documentSpecPresets.find((preset) => preset.id === labelDocument.sourceSpecId) ?? null,
     [documentSpecPresets, labelDocument.sourceSpecId],
@@ -356,16 +650,18 @@ export default function App() {
     [activeSourcePreset, labelDocument.gapMm, labelDocument.heightMm, labelDocument.widthMm],
   )
   const activeTabDirty = activeTab ? isTabDirty(activeTab) : false
+  const activeApprovedPrintCheckSignature = activeTabId ? approvedPrintCheckSignatures[activeTabId] ?? null : null
   const printCheckReport = useMemo(
     () =>
       buildPrintCheckReport({
         document: labelDocument,
         currentPrinter,
         activeTabDirty,
+        approvedSignature: activeApprovedPrintCheckSignature,
         visibleElements,
         overlapSummary: visibleOverlapSummary,
       }),
-    [activeTabDirty, currentPrinter, labelDocument, visibleElements, visibleOverlapSummary],
+    [activeApprovedPrintCheckSignature, activeTabDirty, currentPrinter, labelDocument, visibleElements, visibleOverlapSummary],
   )
   const openedTemplateState = useMemo(() => {
     const state = new Map<string, { openCount: number; current: boolean; dirty: boolean }>()
@@ -402,30 +698,6 @@ export default function App() {
   const listOrderedElements = useMemo(() => sortElementsByListOrder(labelDocument.elements), [labelDocument.elements])
   const horizontalRulerTicks = useMemo(() => createRulerTicks(labelDocument.widthMm), [labelDocument.widthMm])
   const verticalRulerTicks = useMemo(() => createRulerTicks(labelDocument.heightMm), [labelDocument.heightMm])
-  const bindingOverlayElements = useMemo(() => {
-    if (!bindingOverlayEnabled) {
-      return []
-    }
-
-    const visibleGroupMap = new Map(lexiconGroups.map((group) => [group.id, group.name]))
-    const visibleTargets = bindingOverlayScope === 'selected'
-      ? labelDocument.elements.filter((element) => selectedElementIds.includes(element.id))
-      : labelDocument.elements
-
-    return visibleTargets
-      .filter(isLexiconEnabledElement)
-      .filter((element) => !element.hidden && (element.lexiconGroupIds?.length ?? 0) > 0)
-      .map((element) => {
-        const groupNames = (element.lexiconGroupIds ?? [])
-          .map((groupId) => visibleGroupMap.get(groupId))
-          .filter((name): name is string => Boolean(name))
-
-        return {
-          elementId: element.id,
-          names: groupNames,
-        }
-      })
-  }, [bindingOverlayEnabled, bindingOverlayScope, labelDocument.elements, lexiconGroups, selectedElementIds])
   const dirtyTabs = useMemo(() => tabs.filter((tab) => isTabDirty(tab)), [tabs])
   const pendingSaveItems = useMemo(
     () =>
@@ -475,7 +747,10 @@ export default function App() {
     void fetchTemplate(previewTemplateId)
       .then((record) => {
         if (!cancelled) {
-          setPreviewTemplateRecord(record)
+          const previewRecord = isTemplateToPdfDemo() && summary.name === demoTemplateName
+            ? { ...record, name: demoTemplateName, document: createCoffeeDemoDocument(record.document) }
+            : record
+          setPreviewTemplateRecord(previewRecord)
         }
       })
       .catch((error) => {
@@ -496,6 +771,236 @@ export default function App() {
   }, [previewTemplateId, previewTemplateRecord?.id, previewTemplateRecord?.updatedAt, templates])
 
   useEffect(() => {
+    if (!isTemplateToPdfDemo() || demoScenarioStartedRef.current || templates.length === 0) {
+      return
+    }
+
+    const templateSummary = templates.find((template) => template.name === demoTemplateName)
+    if (!templateSummary) {
+      setStatus(`演示模板不存在：${demoTemplateName}`)
+      return
+    }
+
+    const demoTemplateId = templateSummary.id
+    demoScenarioStartedRef.current = true
+    let cancelled = false
+
+    async function runDemoScenario() {
+      setTabs([])
+      setActiveTabId(null)
+      setActiveSurface('editor')
+      setSidebarTab('templates')
+      setPreviewTemplateId(demoTemplateId)
+      setStatus(`演示场景：正在预览模板“${demoTemplateName}”...`)
+      reportDemoProgress('预览模板')
+      await wait(2200)
+
+      const template = await fetchTemplate(demoTemplateId)
+      if (cancelled) {
+        return
+      }
+
+      const initialDocument = createCoffeeDemoDocument(template.document)
+      const companyElement = findTextElement(initialDocument, demoInitialCompanyName)
+      const quantityElement = findTextElement(initialDocument, demoInitialQuantity)
+      if (!companyElement || !quantityElement) {
+        setStatus('演示模板缺少公司名称或数量字段。')
+        return
+      }
+
+      const demoTab = createEditorTab(initialDocument, {
+        templateId: template.id,
+        origin: 'template',
+      })
+      setTabs([demoTab])
+      setActiveTabId(demoTab.id)
+      setLastEditorTabId(demoTab.id)
+      setSidebarTab('elements')
+      setPreviewTemplateId(template.id)
+      setStatus(`演示场景：已打开模板“${demoTemplateName}”。`)
+      reportDemoProgress('打开模板')
+      await wait(1800)
+
+      if (cancelled) {
+        return
+      }
+
+      setTabs((currentTabs) => currentTabs.map((tab) => tab.id === demoTab.id
+        ? {
+            ...tab,
+            selectedElementIds: [companyElement.id],
+            document: normalizeDocument({
+              ...tab.document,
+              elements: tab.document.elements.map((element) => element.id === companyElement.id && element.type === 'text'
+                ? { ...element, text: demoCompanyName }
+                : element),
+            }),
+          }
+        : tab))
+      setStatus(`演示场景：公司名称已改为“${demoCompanyName}”。`)
+      reportDemoProgress('修改公司名称')
+      await wait(2000)
+
+      if (cancelled) {
+        return
+      }
+
+      setTabs((currentTabs) => currentTabs.map((tab) => tab.id === demoTab.id
+        ? {
+            ...tab,
+            selectedElementIds: [quantityElement.id],
+            document: normalizeDocument({
+              ...tab.document,
+              elements: tab.document.elements.map((element) => element.id === quantityElement.id && element.type === 'text'
+                ? { ...element, text: demoQuantity }
+                : element),
+            }),
+          }
+        : tab))
+      setStatus(`演示场景：物料数量已改为“${demoQuantity}”。`)
+      reportDemoProgress('修改物料数量')
+      await wait(2600)
+
+      if (cancelled) {
+        return
+      }
+
+      setExportOptions({ format: 'pdf', pdfPaperMode: 'label' })
+      setShowExportDialog(true)
+      setStatus('演示场景：准备导出当前标签尺寸的 PDF。')
+      reportDemoProgress('导出 PDF')
+      await wait(2000)
+
+      if (!cancelled) {
+        const exported = await exportCurrent()
+        reportDemoProgress(exported ? '演示完成' : '导出失败')
+      }
+    }
+
+    void runDemoScenario().catch((error) => {
+      if (!cancelled) {
+        setStatus(`演示场景失败：${getErrorMessage(error)}`)
+        reportDemoProgress('演示失败')
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [templates])
+
+  useEffect(() => {
+    if (!isBuildTemplateToPdfDemo() || demoScenarioStartedRef.current || !appState) {
+      return
+    }
+
+    demoScenarioStartedRef.current = true
+    let cancelled = false
+
+    function updateDemoDocument(tabId: string, document: LabelDocument, selectedElementIds: string[] = []) {
+      setTabs((currentTabs) => currentTabs.map((tab) => tab.id === tabId
+        ? { ...tab, document, selectedElementIds }
+        : tab))
+    }
+
+    async function runBuildDemoScenario() {
+      const blankDocument = createCoffeeDemoBlankDocument()
+      const demoTab = createEditorTab(blankDocument, { origin: 'blank' })
+      setTabs([demoTab])
+      setActiveTabId(demoTab.id)
+      setLastEditorTabId(demoTab.id)
+      setActiveSurface('editor')
+      setSidebarTab('elements')
+      setActiveEditorPanel('inspector')
+      setDemoLexiconSelection(null)
+      setPreviewTemplateId(null)
+      setStatus('演示场景：新建 70 x 50 mm 空白咖啡标签。')
+      reportDemoProgress('新建空白画布')
+      await waitForPaint()
+      await wait(1200)
+
+      if (cancelled) {
+        return
+      }
+
+      setStatus('演示场景：正在搭建标签版式。')
+      reportDemoProgress('搭建版式')
+      let framedDocument = blankDocument
+      for (const step of createCoffeeDemoFrameSteps(blankDocument)) {
+        if (cancelled) {
+          return
+        }
+        framedDocument = step.document
+        updateDemoDocument(demoTab.id, framedDocument, step.selectedElementId ? [step.selectedElementId] : [])
+        setStatus(`演示场景：${step.stage}。`)
+        await waitForPaint()
+        await wait(step.stage === '编辑元素文本' ? 150 : 300)
+      }
+
+      if (cancelled) {
+        return
+      }
+
+      setSidebarTab('lexicon')
+      setActiveSidebarGroupId('demo-coffee-records')
+      setStatus('演示场景：打开咖啡示例数据词库。')
+      reportDemoProgress('查看词库')
+      await waitForPaint()
+      await wait(1500)
+
+      if (cancelled) {
+        return
+      }
+
+      setDemoLexiconSelection({ groupId: 'demo-coffee-records', entryId: 'demo-coffee-record-1' })
+      setStatus('演示场景：已选中咖啡标签记录。')
+      reportDemoProgress('选中词库条目')
+      await waitForPaint()
+      await wait(2500)
+
+      if (cancelled) {
+        return
+      }
+
+      let completedDocument = framedDocument
+      for (const step of createCoffeeDemoFillSteps(framedDocument)) {
+        if (cancelled) {
+          return
+        }
+        completedDocument = step.document
+        updateDemoDocument(demoTab.id, completedDocument, step.selectedElementId ? [step.selectedElementId] : [])
+        setStatus(`演示场景：${step.stage}。`)
+        reportDemoProgress(step.stage)
+        await waitForPaint()
+        await wait(750)
+      }
+
+      setStatus('演示场景：已完成咖啡标签记录填充。')
+      reportDemoProgress('填充完成')
+      await wait(1200)
+
+      setSidebarTab('elements')
+      setDemoLexiconSelection(null)
+      await waitForPaint()
+      setStatus('演示场景：标签编辑完成。')
+      reportDemoProgress('演示完成')
+      await wait(1800)
+    }
+
+    void runBuildDemoScenario().catch((error) => {
+      if (!cancelled) {
+        const message = getErrorMessage(error)
+        setStatus(`演示场景失败：${message}`)
+        reportDemoProgress(`演示失败：${message}`)
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [appState])
+
+  useEffect(() => {
     const handleWheel = (event: WheelEvent) => {
       if (event.ctrlKey) {
         event.preventDefault()
@@ -504,6 +1009,15 @@ export default function App() {
 
     window.addEventListener('wheel', handleWheel, { passive: false, capture: true })
     return () => window.removeEventListener('wheel', handleWheel, { capture: true })
+  }, [])
+
+  useEffect(() => {
+    const suppressBrowserContextMenu = (event: MouseEvent) => {
+      event.preventDefault()
+    }
+
+    window.addEventListener('contextmenu', suppressBrowserContextMenu, { capture: true })
+    return () => window.removeEventListener('contextmenu', suppressBrowserContextMenu, { capture: true })
   }, [])
 
   useEffect(() => {
@@ -525,13 +1039,14 @@ export default function App() {
     setTabs((currentTabs) => currentTabs.map((tab) => (tab.id === activeTabId ? mutator(tab) : tab)))
   }, [activeTabId])
 
-  const setActiveDocument = useCallback((nextDocument: LabelDocument, options?: { pushHistory?: boolean }) => {
+  const setActiveDocument = useCallback((nextDocument: LabelDocument, options?: { pushHistory?: boolean; keepCleanSnapshot?: boolean }) => {
     updateActiveTab((tab) => {
       const normalized = normalizeDocument(nextDocument)
       if (serializeDocument(tab.document) === serializeDocument(normalized)) {
         return tab
       }
 
+      const wasClean = !isTabDirty(tab)
       const nextHistory =
         options?.pushHistory === false
           ? tab.history
@@ -544,6 +1059,10 @@ export default function App() {
         ...tab,
         document: normalized,
         history: nextHistory,
+        lastSavedSnapshot:
+          options?.keepCleanSnapshot && wasClean
+            ? serializeTabSnapshot({ document: normalized })
+            : tab.lastSavedSnapshot,
         selectedElementIds: tab.selectedElementIds.filter((id) => normalized.elements.some((element) => element.id === id)),
       }
     })
@@ -571,11 +1090,11 @@ export default function App() {
     }))
   }, [updateActiveTab])
 
-  const applyDocument = useCallback((nextDocument: LabelDocument, options?: { pushHistory?: boolean }) => {
+  const applyDocument = useCallback((nextDocument: LabelDocument, options?: { pushHistory?: boolean; keepCleanSnapshot?: boolean }) => {
     setActiveDocument(nextDocument, options)
   }, [setActiveDocument])
 
-  const updateDocument = useCallback((mutator: (current: LabelDocument) => LabelDocument, options?: { pushHistory?: boolean }) => {
+  const updateDocument = useCallback((mutator: (current: LabelDocument) => LabelDocument, options?: { pushHistory?: boolean; keepCleanSnapshot?: boolean }) => {
     applyDocument(mutator(documentRef.current), options)
   }, [applyDocument])
 
@@ -653,7 +1172,7 @@ export default function App() {
     setActiveEditorPanel('print-calibration')
   }
 
-  function openPrintCheckSurface() {
+  async function openPrintCheckSurface() {
     if (!hasActiveTab) {
       return
     }
@@ -664,156 +1183,34 @@ export default function App() {
       return
     }
 
+    setRefreshingPrinters(true)
+    setStatus('正在刷新打印机状态并加载校准...')
+    try {
+      const printers = await fetchPrinters()
+      setAppState((current) => (current ? { ...current, printers } : current))
+      const refreshedPrinter = printers.find((printer) =>
+        printer.targetId === currentPrinter?.targetId
+        || printer.id === currentPrinter?.id
+        || printer.targetId === selectedPrintTargetId
+        || (!selectedPrintTargetId && selectedPrinterDevicePath && printer.devicePath === selectedPrinterDevicePath))
+
+        if (refreshedPrinter?.targetId) {
+          await loadCalibrationForPrinter(refreshedPrinter.targetId, refreshedPrinter.devicePath ?? null, refreshedPrinter.displayName)
+        }
+
+      setStatus('已刷新打印机状态，正在检查打印输出。')
+    } catch (error) {
+      setStatus(`进入检查前刷新失败：${getErrorMessage(error)}`)
+    } finally {
+      setRefreshingPrinters(false)
+    }
+
     setActiveEditorPanel('inspector')
     setActiveSurface('print-check')
   }
 
   function getLexiconActionElementName(element: LabelElement) {
     return element.name ?? getDefaultElementName(element.type)
-  }
-
-  function getLexiconActionGroupName(groupId: string) {
-    return lexiconGroups.find((group) => group.id === groupId)?.name ?? '未命名分组'
-  }
-
-  function setElementGroupBinding(elementId: string, groupId: string, shouldBind: boolean, options: { activateGroup?: boolean } = {}) {
-    const { activateGroup = true } = options
-    const target = labelDocument.elements.find((element) => element.id === elementId) ?? null
-    if (!isLexiconEnabledElement(target)) {
-      return { ok: false as const, changed: false, target: null, groupName: getLexiconActionGroupName(groupId) }
-    }
-
-    const currentlyBound = (target.lexiconGroupIds ?? []).includes(groupId)
-    if (currentlyBound === shouldBind) {
-      return { ok: true as const, changed: false, target, groupName: getLexiconActionGroupName(groupId) }
-    }
-
-    const groupName = getLexiconActionGroupName(groupId)
-
-    updateDocument((current) => ({
-      ...current,
-      elements: current.elements.map((element) => {
-        if (element.id !== elementId || !isLexiconEnabledElement(element)) {
-          return element
-        }
-
-        const currentGroupIds = element.lexiconGroupIds ?? []
-        const nextGroupIds = shouldBind
-          ? [...new Set([...currentGroupIds, groupId])]
-          : currentGroupIds.filter((id) => id !== groupId)
-
-        return {
-          ...element,
-          lexiconGroupIds: nextGroupIds,
-          defaultLexiconGroupId: nextGroupIds.includes(element.defaultLexiconGroupId ?? '') ? element.defaultLexiconGroupId : nextGroupIds[0] ?? null,
-        } as LabelElement
-      }),
-    }))
-
-    if (activateGroup && !shouldBind && activeSidebarGroupId === groupId) {
-      setActiveSidebarGroupId(null)
-    }
-    if (activateGroup && shouldBind) {
-      setActiveSidebarGroupId(groupId)
-    }
-
-    return { ok: true as const, changed: true, target, groupName }
-  }
-
-  function toggleLexiconGroupForElement(elementId: string, groupId: string) {
-    const target = labelDocument.elements.find((element) => element.id === elementId) ?? null
-    if (!isLexiconEnabledElement(target)) {
-      return
-    }
-
-    const currentlyBound = (target.lexiconGroupIds ?? []).includes(groupId)
-    if (currentlyBound) {
-      void unbindLexiconGroupFromElement(elementId, groupId, { source: 'popover' })
-      return
-    }
-
-    void bindLexiconGroupToElement(elementId, groupId, { source: 'popover' })
-  }
-
-  function bindLexiconGroupToElement(
-    elementId: string,
-    groupId: string,
-    options: { source?: LexiconActionSource; record?: boolean; silent?: boolean; activateGroup?: boolean } = {},
-  ) {
-    const { source = 'button', record = true, silent = false, activateGroup = true } = options
-    const result = setElementGroupBinding(elementId, groupId, true, { activateGroup })
-    if (!result.ok || !result.target) {
-      if (!silent) {
-        setStatus('不可绑定：该元素不支持词库。')
-      }
-      return false
-    }
-
-    if (!result.changed) {
-      if (!silent) {
-        if (activateGroup) {
-          setActiveSidebarGroupId(groupId)
-        }
-        setStatus(`当前元素已绑定分组：${result.groupName}`)
-      }
-      return false
-    }
-
-    if (record) {
-      setLastLexiconAction({
-        kind: 'bind-group',
-        tabId: activeTabId ?? '',
-        elementId,
-        elementName: getLexiconActionElementName(result.target),
-        groupId,
-        groupName: result.groupName,
-        source,
-      })
-    }
-
-    if (!silent) {
-      setStatus(`已绑定分组：${result.groupName} -> ${getLexiconActionElementName(result.target)}`)
-    }
-    return true
-  }
-
-  function unbindLexiconGroupFromElement(
-    elementId: string,
-    groupId: string,
-    options: { source?: LexiconActionSource; record?: boolean; silent?: boolean; activateGroup?: boolean } = {},
-  ) {
-    const { source = 'button', record = true, silent = false, activateGroup = true } = options
-    const result = setElementGroupBinding(elementId, groupId, false, { activateGroup })
-    if (!result.ok || !result.target) {
-      if (!silent) {
-        setStatus('不可取消绑定：该元素不支持词库。')
-      }
-      return false
-    }
-
-    if (!result.changed) {
-      if (!silent) {
-        setStatus(`当前元素未绑定分组：${result.groupName}`)
-      }
-      return false
-    }
-
-    if (record) {
-      setLastLexiconAction({
-        kind: 'unbind-group',
-        tabId: activeTabId ?? '',
-        elementId,
-        elementName: getLexiconActionElementName(result.target),
-        groupId,
-        groupName: result.groupName,
-        source,
-      })
-    }
-
-    if (!silent) {
-      setStatus(`已取消绑定：${result.groupName} -> ${getLexiconActionElementName(result.target)}`)
-    }
-    return true
   }
 
   function applyEntryToElement(
@@ -852,7 +1249,7 @@ export default function App() {
         elementId,
         elementName: getLexiconActionElementName(target),
         groupId,
-        groupName: groupId ? getLexiconActionGroupName(groupId) : null,
+        groupName: groupId ? lexiconGroups.find((group) => group.id === groupId)?.name ?? '未命名文件夹' : null,
         entryText: text,
         previousValue,
         nextValue: text,
@@ -871,37 +1268,11 @@ export default function App() {
       return
     }
 
-    if (currentTabLexiconAction.kind === 'bind-group') {
-      const reverted = unbindLexiconGroupFromElement(currentTabLexiconAction.elementId, currentTabLexiconAction.groupId, { record: false, silent: true, activateGroup: false })
-      if (reverted) {
-        setStatus(`已撤消绑定：${currentTabLexiconAction.groupName}`)
-      }
-      setLastLexiconAction(null)
-      return
-    }
-
-    if (currentTabLexiconAction.kind === 'unbind-group') {
-      const reverted = bindLexiconGroupToElement(currentTabLexiconAction.elementId, currentTabLexiconAction.groupId, { record: false, silent: true, activateGroup: false })
-      if (reverted) {
-        setStatus(`已恢复绑定：${currentTabLexiconAction.groupName}`)
-      }
-      setLastLexiconAction(null)
-      return
-    }
-
     const reverted = applyEntryToElement(currentTabLexiconAction.elementId, currentTabLexiconAction.previousValue, currentTabLexiconAction.groupId, { record: false, silent: true, activateGroup: false, ignoreLock: true })
     if (reverted) {
       setStatus(`已撤消应用：${currentTabLexiconAction.elementName}`)
     }
     setLastLexiconAction(null)
-  }
-
-  function handleLexiconBindGroupToElement(elementId: string, groupId: string, source: LexiconActionSource = 'button') {
-    return bindLexiconGroupToElement(elementId, groupId, { source })
-  }
-
-  function handleLexiconUnbindGroupFromElement(elementId: string, groupId: string, source: LexiconActionSource = 'button') {
-    return unbindLexiconGroupFromElement(elementId, groupId, { source })
   }
 
   function handleLexiconApplyEntryToElement(elementId: string, text: string, groupId: string | null, source: LexiconActionSource = 'button') {
@@ -1318,13 +1689,35 @@ export default function App() {
         fetchLexiconLibrary(),
       ])
 
-      setAppState(stateResponse)
-      setTemplates(templatesResponse)
-      setDocumentSpecPresets(specPresetsResponse)
-      setLexiconGroups(lexiconGroupsResponse)
-      setLexiconLibrary(lexiconLibraryResponse)
-      setActiveLexiconId((current) => current ?? lexiconLibraryResponse.lexicons[0]?.id ?? null)
-      const savedWorkspace = readWorkspaceSnapshot()
+      const demoLexiconLibrary = createDemoLexiconLibrary()
+      const sourceTemplate = templatesResponse.find((template) => template.name === demoSourceTemplateName)
+      const demoPdfPrinter = stateResponse.printers.find((printer) => (printer.queueName === 'Adobe PDF' || printer.identity === 'Adobe PDF') && printer.isAvailable) ?? null
+      setAppState(isDemoScenario() ? { ...stateResponse, printers: demoPdfPrinter ? [demoPdfPrinter] : [] } : stateResponse)
+      const savedPrintPreference = readPrintPreference()
+      if (!isDemoScenario() && (savedPrintPreference.targetId || savedPrintPreference.devicePath)) {
+        setSelectedPrintTargetId(savedPrintPreference.targetId)
+        setSelectedPrinterDevicePath(savedPrintPreference.devicePath)
+      }
+      if (isDemoScenario()) {
+        setSelectedPrintTargetId(demoPdfPrinter?.targetId ?? null)
+        setSelectedPrinterDevicePath(demoPdfPrinter?.devicePath ?? null)
+      }
+      setTemplates(isDemoScenario() ? createDemoTemplateSummaries(sourceTemplate) : templatesResponse)
+      setDocumentSpecPresets(isDemoScenario()
+        ? [{ id: 'demo-spec-coffee', name: '咖啡标签 70 x 50 mm', widthMm: 70, heightMm: 50, gapMm: 2, notes: '演示规格', isHidden: false, isArchived: false, createdAt: '2026-08-02T09:00:00.000Z', updatedAt: '2026-08-02T09:00:00.000Z', referenceCount: 0 }]
+        : specPresetsResponse)
+      setLexiconGroups(isDemoScenario()
+        ? demoLexiconLibrary.lexicons.flatMap((lexicon) => lexicon.groups.map((group) => ({
+            id: group.id,
+            lexiconId: lexicon.id,
+            lexiconName: lexicon.name,
+            name: group.name,
+            entryCount: group.entries.length,
+          })))
+        : lexiconGroupsResponse)
+      setLexiconLibrary(isDemoScenario() ? demoLexiconLibrary : lexiconLibraryResponse)
+      setActiveLexiconId((current) => current ?? (isDemoScenario() ? demoLexiconLibrary : lexiconLibraryResponse).lexicons[0]?.id ?? null)
+      const savedWorkspace = isDemoScenario() ? null : readWorkspaceSnapshot()
       const restoredTabs = savedWorkspace?.tabs.map((tab) => normalizeEditorTab(tab)) ?? []
 
       if (restoredTabs.length > 0) {
@@ -1337,6 +1730,15 @@ export default function App() {
         setSidebarTab(savedWorkspace?.ui?.sidebarTab ?? 'elements')
         setPreviewTemplateId(savedWorkspace?.ui?.previewTemplateId ?? null)
         setStatus(`已恢复上次工作区，共 ${restoredTabs.length} 个标签页。`)
+        return
+      }
+
+      if (isDemoScenario()) {
+        setTabs([])
+        setActiveTabId(null)
+        setActiveSurface('editor')
+        setSidebarTab('templates')
+        setStatus('演示沙箱已就绪，正在准备咖啡标签场景。')
         return
       }
 
@@ -1426,6 +1828,8 @@ export default function App() {
     setActiveSidebarGroupId,
     setStatus,
     refreshLexiconGroups,
+    requestText,
+    requestConfirmation,
   })
 
   function applySavedTemplateToTabs(saved: LabelTemplateRecord, savingTabId: string, snapshotAtSaveStart: string) {
@@ -1446,7 +1850,7 @@ export default function App() {
             ...tab,
             templateId: saved.id,
             origin: 'template',
-            document: normalized,
+            document: mergeSavedTemplateDocument(normalized, tab.document),
             lastSavedSnapshot: savedSnapshot,
           }
         }
@@ -1461,10 +1865,36 @@ export default function App() {
     )
   }
 
-  const applyPrinterCalibration = useCallback((record: PrinterCalibrationRecord | null, printerName: string, devicePath: string) => {
+  function mergeSavedTemplateDocument(savedDocument: LabelDocument, currentDocument: LabelDocument) {
+    const current = normalizeDocument(currentDocument)
+    return normalizeDocument({
+      ...savedDocument,
+      printerDevicePath: current.printerDevicePath,
+      printTargetId: current.printTargetId,
+      copies: current.copies,
+      darkness: current.darkness,
+      printRotation: current.printRotation,
+      printInvert: current.printInvert,
+      printOffsetXMm: current.printOffsetXMm,
+      printOffsetYMm: current.printOffsetYMm,
+      systemPrintPaperKind: current.systemPrintPaperKind,
+      systemPrintMarginMm: current.systemPrintMarginMm,
+      systemPrintScaleMode: current.systemPrintScaleMode,
+      systemPrintOrientation: current.systemPrintOrientation,
+      calibrationPrinterDevicePath: current.calibrationPrinterDevicePath,
+      calibrationPrintTargetId: current.calibrationPrintTargetId,
+      calibrationProfileId: current.calibrationProfileId,
+      printCalibrationState: current.printCalibrationState,
+      printCalibrationLabel: current.printCalibrationLabel,
+      lastPrintCheckSignature: current.lastPrintCheckSignature,
+    })
+  }
+
+  const applyPrinterCalibration = useCallback((record: PrinterCalibrationRecord | null, printerName: string, printTargetId: string, devicePath: string | null, options?: { keepCleanSnapshot?: boolean }) => {
     updateDocument((current) => ({
       ...current,
       calibrationPrinterDevicePath: devicePath,
+      calibrationPrintTargetId: printTargetId,
       calibrationProfileId: record?.id ?? null,
       printCalibrationState: record?.state ?? 'unset',
       printCalibrationLabel: record?.label ?? (printerName ? '未设置' : null),
@@ -1473,7 +1903,7 @@ export default function App() {
       printRotation: record?.printRotation ?? 0,
       darkness: record?.darkness ?? 8,
       printInvert: record?.printInvert ?? false,
-    }), { pushHistory: false })
+    }), { pushHistory: false, keepCleanSnapshot: options?.keepCleanSnapshot })
   }, [updateDocument])
 
   function sortCalibrationProfiles(profiles: PrinterCalibrationRecord[]) {
@@ -1491,33 +1921,33 @@ export default function App() {
     })
   }
 
-  const loadCalibrationForPrinter = useCallback(async (devicePath: string, printerName: string) => {
+  const loadCalibrationForPrinter = useCallback(async (printTargetId: string, devicePath: string | null, printerName: string) => {
     try {
-      const calibrations = await fetchPrinterCalibrations(devicePath)
+      const calibrations = await fetchPrinterCalibrations(printTargetId, devicePath)
       setPrinterCalibrationProfiles(calibrations)
-      setLoadedCalibrationDevicePath(devicePath)
+      setLoadedCalibrationTargetId(printTargetId)
       const selected = calibrations.find((item) => item.id === documentRef.current.calibrationProfileId) ?? calibrations[0] ?? null
-      applyPrinterCalibration(selected, printerName, devicePath)
+      applyPrinterCalibration(selected, printerName, printTargetId, devicePath, { keepCleanSnapshot: true })
     } catch {
       setPrinterCalibrationProfiles([])
-      setLoadedCalibrationDevicePath(devicePath)
-      applyPrinterCalibration(null, printerName, devicePath)
+      setLoadedCalibrationTargetId(printTargetId)
+      applyPrinterCalibration(null, printerName, printTargetId, devicePath, { keepCleanSnapshot: true })
     }
   }, [applyPrinterCalibration])
 
   useEffect(() => {
-    if (!hasActiveTab || !currentPrinter?.devicePath) {
+    if (!hasActiveTab || !currentPrinter?.targetId) {
       setPrinterCalibrationProfiles([])
-      setLoadedCalibrationDevicePath(null)
+      setLoadedCalibrationTargetId(null)
       return
     }
 
-    if (loadedCalibrationDevicePath === currentPrinter.devicePath) {
+    if (loadedCalibrationTargetId === currentPrinter.targetId) {
       return
     }
 
-    void loadCalibrationForPrinter(currentPrinter.devicePath, currentPrinter.displayName)
-  }, [currentPrinter?.devicePath, currentPrinter?.displayName, hasActiveTab, loadedCalibrationDevicePath, loadCalibrationForPrinter])
+    void loadCalibrationForPrinter(currentPrinter.targetId, currentPrinter.devicePath ?? null, currentPrinter.displayName)
+  }, [currentPrinter?.devicePath, currentPrinter?.displayName, currentPrinter?.targetId, hasActiveTab, loadedCalibrationTargetId, loadCalibrationForPrinter])
 
   async function loadTemplate(id: string, options?: { forceSidebarTab?: SidebarTab }) {
     const template = await fetchTemplate(id)
@@ -1550,14 +1980,6 @@ export default function App() {
     }
 
     await saveTab(activeTabId)
-  }
-
-  async function persistCurrentDocument(options?: { silent?: boolean; documentOverride?: LabelDocument }) {
-    if (!activeTabId) {
-      return
-    }
-
-    await saveTab(activeTabId, { silent: options?.silent, documentOverride: options?.documentOverride })
   }
 
   async function saveAsTemplate() {
@@ -1603,7 +2025,7 @@ export default function App() {
     }
 
     const suggestedName = documentToSave.name?.trim() || '未命名标签'
-    const targetName = window.prompt('另存为模板名称', suggestedName)?.trim()
+    const targetName = (await requestText('另存为模板名称', suggestedName))?.trim()
     if (!targetName) {
       return false
     }
@@ -1762,7 +2184,7 @@ export default function App() {
   }
 
   async function renameTemplate(template: LabelTemplateSummary) {
-    const nextName = window.prompt('输入新的模板名称', template.name)?.trim()
+    const nextName = (await requestText('输入新的模板名称', template.name))?.trim()
     if (!nextName || nextName === template.name) {
       return
     }
@@ -1803,7 +2225,7 @@ export default function App() {
   }
 
   async function duplicateTemplate(template: LabelTemplateSummary) {
-    const nextName = window.prompt('复制后的模板名称', `${template.name} 副本`)?.trim()
+    const nextName = (await requestText('复制后的模板名称', `${template.name} 副本`))?.trim()
     if (!nextName) {
       return
     }
@@ -1823,7 +2245,11 @@ export default function App() {
   }
 
   async function deleteTemplate(template: LabelTemplateSummary) {
-    const confirmed = window.confirm(`确认删除模板“${template.name}”？已打开的编辑内容会保留为未绑定草稿。`)
+    const confirmed = await requestConfirmation(
+      `删除模板“${template.name}”？`,
+      '已打开的编辑内容会保留为未绑定草稿。',
+      { danger: true, confirmLabel: '删除' },
+    )
     if (!confirmed) {
       return
     }
@@ -1855,40 +2281,52 @@ export default function App() {
     }
   }
 
-  function buildCheckedDocument() {
-    return normalizeDocument({
-      ...documentRef.current,
-      lastPrintCheckSignature: createPrintCheckSignature(documentRef.current, currentPrinter),
-    })
-  }
-
   async function printCurrent(options?: { markChecked?: boolean; statusLabel?: string }) {
     if (!currentPrinter) {
       setStatus('没有发现可用打印机，请连接设备后刷新状态。')
       return
     }
 
-    if (!currentPrinter.isAvailable) {
-      setStatus(`打印机“${currentPrinter.displayName}”离线：${currentPrinter.statusMessage}`)
-      return
-    }
-
     setPrinting(true)
     try {
-      const documentToPrint = options?.markChecked ? buildCheckedDocument() : documentRef.current
+      setStatus(`正在确认打印机状态：${currentPrinter.displayName}`)
+      const refreshedPrinters = await fetchPrinters()
+      setAppState((current) => (current ? { ...current, printers: refreshedPrinters } : current))
+      const refreshedPrinter = refreshedPrinters.find((printer) =>
+        printer.targetId === currentPrinter.targetId || printer.id === currentPrinter.id)
+
+      if (!refreshedPrinter) {
+        setStatus(`打印目标“${currentPrinter.displayName}”已不可用，请刷新后重新选择。`)
+        return
+      }
+
+      if (!refreshedPrinter.isAvailable) {
+        setStatus(`打印机“${refreshedPrinter.displayName}”离线：${formatPrinterStatusDetail(refreshedPrinter)}`)
+        return
+      }
+
+      const documentToPrint = normalizeDocument(documentRef.current)
+      const approvedSignature = createPrintCheckSignature(documentToPrint, refreshedPrinter)
       const response = await printDocument({
         document: documentToPrint,
-        devicePathOverride: currentPrinter.devicePath,
+        printTargetIdOverride: refreshedPrinter.targetId,
+        devicePathOverride: refreshedPrinter.devicePath ?? undefined,
       })
-      if (options?.markChecked) {
-        updateActiveTab((tab) => ({
-          ...tab,
-          document: documentToPrint,
+      const preference = {
+        targetId: refreshedPrinter.targetId,
+        devicePath: refreshedPrinter.devicePath ?? null,
+      }
+      setSelectedPrintTargetId(preference.targetId)
+      setSelectedPrinterDevicePath(preference.devicePath)
+      writePrintPreference(preference)
+      if (options?.markChecked && activeTabId) {
+        setApprovedPrintCheckSignatures((current) => ({
+          ...current,
+          [activeTabId]: approvedSignature,
         }))
       }
-      await persistCurrentDocument({ silent: true, documentOverride: documentToPrint })
 
-      setStatus(options?.statusLabel ?? `打印已发送到设备：${response.devicePath}`)
+      setStatus(options?.statusLabel ?? `打印已发送到设备：${response.displayName}`)
       queueActivity(`已打印：${documentRef.current.name}`)
     } catch (error) {
       setStatus(getErrorMessage(error))
@@ -1898,45 +2336,72 @@ export default function App() {
   }
 
   async function exportCurrent() {
-    if (!activeTab || exporting) {
-      return
+    if (tabsRef.current.length === 0 || exporting) {
+      return false
     }
 
     const options = exportOptions
     const format = options.format
-    const suggestedName = buildExportFileName(labelDocument.name, format)
+    const documentToExport = documentRef.current
+    const suggestedName = buildExportFileName(documentToExport.name, format)
     setExporting(true)
 
     try {
       await waitForPaint()
+      if (isDemoScenario() && format === 'pdf') {
+        if (!canvasRef.current) {
+          throw new Error('没有可导出的标签画布。')
+        }
+
+        const pdfBase64 = await renderLabelDocumentToPdfBase64(canvasRef.current, documentToExport, options.pdfPaperMode)
+        const response = await fetch('/api/demo/export-pdf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contentBase64: pdfBase64 }),
+        })
+        if (!response.ok) {
+          throw new Error('演示 PDF 保存失败。')
+        }
+        setStatus(`已导出 ${getExportFormatLabel(format)}：精品咖啡标签-演示.pdf`)
+        queueActivity(`已导出 ${getExportFormatLabel(format)}：${documentToExport.name}`)
+        setShowExportDialog(false)
+        return true
+      }
+
       const saveResult = await chooseExportPath(format, suggestedName)
       if (saveResult.cancelled || !saveResult.path) {
         setStatus('已取消导出。')
-        return
+        return false
       }
 
       if (format === 'template') {
-        await writeTextExportFile(saveResult.path, buildTemplateExportJson(labelDocument))
+        await writeTextExportFile(saveResult.path, buildTemplateExportJson(documentToExport))
       } else if (format === 'png' || format === 'jpg') {
         const dataUrl = canvasRef.current
-          ? await renderLabelCanvasElementToDataUrl(canvasRef.current, labelDocument, format)
-          : await renderLabelDocumentToDataUrl(labelDocument, format)
+          ? await renderLabelCanvasElementToDataUrl(canvasRef.current, documentToExport, format)
+          : await renderLabelDocumentToDataUrl(documentToExport, format)
         await writeBase64ExportFile(saveResult.path, dataUrlToBase64(dataUrl))
       } else {
         if (!canvasRef.current) {
           throw new Error('没有可导出的标签画布。')
         }
 
-        const pdfBase64 = await renderLabelDocumentToPdfBase64(canvasRef.current, labelDocument, options.pdfPaperMode)
+        const pdfBase64 = await renderLabelDocumentToPdfBase64(canvasRef.current, documentToExport, options.pdfPaperMode)
         await writeBase64ExportFile(saveResult.path, pdfBase64)
       }
 
       const fileName = saveResult.fileName ?? suggestedName
       setStatus(`已导出 ${getExportFormatLabel(format)}：${fileName}`)
-      queueActivity(`已导出 ${getExportFormatLabel(format)}：${labelDocument.name}`)
+      queueActivity(`已导出 ${getExportFormatLabel(format)}：${documentToExport.name}`)
       setShowExportDialog(false)
+      return true
     } catch (error) {
-      setStatus(`导出失败：${getErrorMessage(error)}`)
+      const message = getErrorMessage(error)
+      setStatus(`导出失败：${message}`)
+      if (isTemplateToPdfDemo()) {
+        reportDemoProgress(`导出失败：${message}`)
+      }
+      return false
     } finally {
       setExporting(false)
     }
@@ -1974,7 +2439,11 @@ export default function App() {
       return
     }
 
-    const confirmed = window.confirm('恢复备份会覆盖当前模板、词库和程序设置。程序会先自动备份当前数据，确认继续吗？')
+    const confirmed = await requestConfirmation(
+      '恢复备份？',
+      '恢复备份会覆盖当前模板、词库和程序设置。程序会先自动备份当前数据。',
+      { danger: true, confirmLabel: '继续恢复' },
+    )
     if (!confirmed) {
       setStatus('已取消恢复备份。')
       return
@@ -2033,7 +2502,6 @@ export default function App() {
 
   function createFreshDocument() {
     const next = createBlankDocument('快速标签')
-    next.printerDevicePath = labelDocument.printerDevicePath
     openTab(createEditorTab(next, { templateId: null, origin: 'blank' }))
     setStatus('已新建空白草稿。')
   }
@@ -2174,11 +2642,16 @@ export default function App() {
     setCopies(labelDocument.copies + delta)
   }
 
-  function handlePrinterChange(devicePath: string) {
-    updateDocument((current) => ({
-      ...current,
-      printerDevicePath: devicePath,
-    }))
+  function handlePrinterChange(targetId: string) {
+    const target = appState?.printers.find((printer) => printer.targetId === targetId || printer.id === targetId || printer.devicePath === targetId) ?? null
+    const preference = {
+      targetId: target?.targetId ?? targetId,
+      devicePath: target?.devicePath ?? null,
+    }
+    setSelectedPrintTargetId(preference.targetId)
+    setSelectedPrinterDevicePath(preference.devicePath)
+    writePrintPreference(preference)
+    setStatus(target ? `已选择打印机：${target.displayName}` : '已记录打印机选择。')
   }
 
   function updateCalibrationField<K extends keyof LabelDocument>(field: K, value: LabelDocument[K]) {
@@ -2186,7 +2659,7 @@ export default function App() {
       ...current,
       [field]: value,
       printCalibrationState:
-        current.calibrationPrinterDevicePath && current.calibrationPrinterDevicePath === (current.printerDevicePath ?? null)
+        current.calibrationPrintTargetId && current.calibrationPrintTargetId === (currentPrinter?.targetId ?? null)
           ? 'unconfirmed'
           : current.printCalibrationState ?? 'unset',
     }))
@@ -2202,21 +2675,29 @@ export default function App() {
         mode === 'save-as-new'
           ? `${labelDocument.printCalibrationLabel?.trim() || '当前打印机校准'} 副本`
           : labelDocument.printCalibrationLabel?.trim() || '当前打印机校准'
-      const label = window.prompt('校准方案标签', defaultLabel)?.trim()
+      const label = (await requestText('校准方案标签', defaultLabel))?.trim()
       if (!label) {
         return
       }
 
+      const devicePath = currentPrinter.devicePath
+      if (!devicePath) {
+        setStatus(`打印目标“${currentPrinter.displayName}”没有可校准的 USB 路径。`)
+        return
+      }
+      const printTargetId = currentPrinter.targetId
+
       const saved = await savePrinterCalibration({
         id:
-          mode !== 'save-as-new' && labelDocument.calibrationPrinterDevicePath === currentPrinter.devicePath
+          mode !== 'save-as-new' && labelDocument.calibrationPrintTargetId === printTargetId
             ? labelDocument.calibrationProfileId ?? null
             : null,
-        devicePath: currentPrinter.devicePath,
+        devicePath,
+        printTargetId,
         printerName: currentPrinter.displayName,
         isDefault:
           mode !== 'save-as-new'
-          && labelDocument.calibrationPrinterDevicePath === currentPrinter.devicePath
+          && labelDocument.calibrationPrintTargetId === printTargetId
           && (
             printerCalibrationProfiles.find((profile) => profile.id === labelDocument.calibrationProfileId)?.isDefault
             ?? false
@@ -2235,7 +2716,7 @@ export default function App() {
           : [saved, ...current]
         return sortCalibrationProfiles(next)
       })
-      applyPrinterCalibration(saved, currentPrinter.displayName, currentPrinter.devicePath)
+      applyPrinterCalibration(saved, currentPrinter.displayName, printTargetId, devicePath)
       setStatus(
         mode === 'rename-current'
           ? `已更新 ${currentPrinter.displayName} 的校准方案：${label}`
@@ -2257,6 +2738,7 @@ export default function App() {
       printOffsetXMm: 0,
       printOffsetYMm: 0,
       calibrationPrinterDevicePath: currentPrinter?.devicePath ?? null,
+      calibrationPrintTargetId: currentPrinter?.targetId ?? null,
       calibrationProfileId: null,
       printCalibrationState: currentPrinter ? 'default' : 'unset',
       printCalibrationLabel: currentPrinter ? '默认校准' : null,
@@ -2265,7 +2747,7 @@ export default function App() {
   }
 
   function selectCalibrationProfile(profileId: string) {
-    if (!currentPrinter) {
+    if (!currentPrinter?.targetId) {
       return
     }
 
@@ -2280,12 +2762,12 @@ export default function App() {
       return
     }
 
-    applyPrinterCalibration(profile, currentPrinter.displayName, currentPrinter.devicePath)
+    applyPrinterCalibration(profile, currentPrinter.displayName, currentPrinter.targetId, currentPrinter.devicePath ?? null)
     setStatus(`已切换校准方案：${profile.label}`)
   }
 
   async function setSelectedCalibrationAsDefault() {
-    if (!currentPrinter || !labelDocument.calibrationProfileId) {
+    if (!currentPrinter?.targetId || !labelDocument.calibrationProfileId) {
       return
     }
 
@@ -2298,6 +2780,7 @@ export default function App() {
       const saved = await savePrinterCalibration({
         id: profile.id,
         devicePath: profile.devicePath,
+        printTargetId: currentPrinter.targetId,
         printerName: profile.printerName,
         isDefault: true,
         state: profile.state,
@@ -2316,7 +2799,7 @@ export default function App() {
               return saved
             }
 
-            if (item.devicePath === saved.devicePath && item.isDefault) {
+            if (item.printTargetId === saved.printTargetId && item.isDefault) {
               return { ...item, isDefault: false }
             }
 
@@ -2324,7 +2807,7 @@ export default function App() {
           }),
         ),
       )
-      applyPrinterCalibration(saved, currentPrinter.displayName, currentPrinter.devicePath)
+      applyPrinterCalibration(saved, currentPrinter.displayName, currentPrinter.targetId, currentPrinter.devicePath ?? null)
       setStatus(`已将 ${saved.label} 设为 ${currentPrinter.displayName} 的默认校准方案。`)
     } catch (error) {
       setStatus(getErrorMessage(error))
@@ -2332,7 +2815,7 @@ export default function App() {
   }
 
   async function deleteSelectedCalibrationProfile() {
-    if (!currentPrinter || !labelDocument.calibrationProfileId) {
+    if (!currentPrinter?.targetId || !labelDocument.calibrationProfileId) {
       return
     }
 
@@ -2341,17 +2824,21 @@ export default function App() {
       return
     }
 
-    const confirmed = window.confirm(`确认删除校准方案“${profile.label}”？`)
+    const confirmed = await requestConfirmation(
+      `删除校准方案“${profile.label}”？`,
+      undefined,
+      { danger: true, confirmLabel: '删除' },
+    )
     if (!confirmed) {
       return
     }
 
     try {
-      await deletePrinterCalibration(currentPrinter.devicePath, profile.id)
+      await deletePrinterCalibration(currentPrinter.targetId, profile.id, currentPrinter.devicePath)
       const remainingProfiles = printerCalibrationProfiles.filter((item) => item.id !== profile.id)
       setPrinterCalibrationProfiles(remainingProfiles)
       if (remainingProfiles.length > 0) {
-        applyPrinterCalibration(remainingProfiles[0], currentPrinter.displayName, currentPrinter.devicePath)
+        applyPrinterCalibration(remainingProfiles[0], currentPrinter.displayName, currentPrinter.targetId, currentPrinter.devicePath ?? null)
         setStatus(`已删除校准方案：${profile.label}，并切换到 ${remainingProfiles[0].label}`)
       } else {
         resetCalibration()
@@ -2376,7 +2863,7 @@ export default function App() {
 
   async function saveCurrentDocumentSpecAsPreset(options?: { suggestedName?: string }) {
     const suggestedName = options?.suggestedName ?? (labelDocument.sourceSpecName?.trim() || `${labelDocument.widthMm} x ${labelDocument.heightMm} mm`)
-    const name = window.prompt('规格预设名称', suggestedName)?.trim()
+    const name = (await requestText('规格预设名称', suggestedName))?.trim()
     if (!name) {
       return
     }
@@ -2465,7 +2952,11 @@ export default function App() {
       return
     }
 
-    const confirmed = window.confirm(`确认删除规格预设“${preset.name}”？`)
+    const confirmed = await requestConfirmation(
+      `删除规格预设“${preset.name}”？`,
+      undefined,
+      { danger: true, confirmLabel: '删除' },
+    )
     if (!confirmed) {
       return
     }
@@ -2845,7 +3336,7 @@ export default function App() {
         appState={appState}
         activeTabDirty={activeTabDirty}
         copies={labelDocument.copies}
-        printerDevicePath={labelDocument.printerDevicePath ?? appState?.printers[0]?.devicePath ?? ''}
+        printTargetId={currentPrinter?.targetId ?? selectedPrintTargetId ?? ''}
         currentPrinter={currentPrinter}
         calibrationLabel={printCheckReport.calibrationLabel}
         quickPrintAllowed={printCheckReport.quickPrintAllowed}
@@ -2908,16 +3399,12 @@ export default function App() {
               templateQuery={templateQuery}
               previewTemplateId={previewTemplateId}
               openedTemplateState={openedTemplateState}
-              lexiconGroups={lexiconGroups}
               lexiconLibrary={lexiconLibrary}
               activeGroupId={activeSidebarGroupId}
+              demoLexiconSelection={isBuildTemplateToPdfDemo() ? demoLexiconSelection : null}
               lastLexiconAction={currentTabLexiconAction}
-              bindingOverlayEnabled={bindingOverlayEnabled}
-              bindingOverlayScope={bindingOverlayScope}
               onSidebarTabChange={handleSidebarTabChange}
               onActiveGroupChange={setActiveSidebarGroupId}
-              onBindingOverlayEnabledChange={setBindingOverlayEnabled}
-              onBindingOverlayScopeChange={setBindingOverlayScope}
               onTemplateQueryChange={setTemplateQuery}
               onAddText={() => addNewElement('text')}
               onAddBarcode={() => addNewElement('barcode')}
@@ -2944,9 +3431,6 @@ export default function App() {
               onToggleHidden={toggleHidden}
               onToggleLock={toggleLock}
               onMoveElement={moveElementInList}
-              onToggleGroupForElement={toggleLexiconGroupForElement}
-              onBindGroupToElement={handleLexiconBindGroupToElement}
-              onUnbindGroupFromElement={handleLexiconUnbindGroupFromElement}
               onApplyEntryToElement={handleLexiconApplyEntryToElement}
               onUndoLastLexiconAction={undoLastLexiconSidebarAction}
               onCreateGroup={() => void createSidebarLexiconGroup()}
@@ -2996,7 +3480,6 @@ export default function App() {
                 selectionBounds={selectionBounds}
                 snapLines={snapLines}
                 marqueeBounds={marqueeBounds}
-                bindingOverlayElements={bindingOverlayElements}
                 inlineEditingElement={inlineEditingElement}
                 inlineEditingValue={inlineEditorState?.draft ?? ''}
                 recentClosedTabsCount={recentClosedTabs.length}
@@ -3017,7 +3500,6 @@ export default function App() {
                 onCreateFreshDocument={createFreshDocument}
                 onImportDdl={() => ddlInputRef.current?.click()}
                 onReopenLastClosedTab={reopenLastClosedTab}
-                onBindGroupToElement={handleLexiconBindGroupToElement}
                 onApplyEntryToElement={handleLexiconApplyEntryToElement}
               />
             )}
@@ -3124,6 +3606,12 @@ export default function App() {
         onCancel={handleUnsavedDialogCancel}
       />
 
+      <AppCommandDialog
+        state={commandDialog}
+        onConfirm={handleCommandDialogConfirm}
+        onCancel={handleCommandDialogCancel}
+      />
+
       <PendingSavesDialog
         open={pendingSavesOpen}
         items={pendingSaveItems}
@@ -3150,6 +3638,12 @@ function buildExportFileName(name: string, format: ExportDialogOptions['format']
         ? '.jpg'
         : '.pdf'
   return baseName.endsWith(extension) ? baseName : `${baseName}${extension}`
+}
+
+function formatPrinterStatusDetail(printer: PrinterEndpoint) {
+  return printer.status.detail && !printer.statusMessage.includes(printer.status.detail)
+    ? `${printer.statusMessage}；详情：${printer.status.detail}`
+    : printer.statusMessage
 }
 
 function sanitizeSuggestedFileName(name: string) {

@@ -16,6 +16,7 @@ if ([string]::IsNullOrWhiteSpace($version)) {
 
 $releaseRoot = Join-Path $ArtifactsRoot "YiboLabel-$version"
 $publishDir = Join-Path $releaseRoot "publish"
+$printAgentPublishDir = Join-Path $publishDir "print-agent-x86"
 $installerProjectDir = Join-Path $releaseRoot "self-extract-installer"
 $payloadPath = Join-Path $installerProjectDir "payload.zip"
 $setupExe = Join-Path $releaseRoot "YiboLabel-$version-Setup.exe"
@@ -24,7 +25,7 @@ if (Test-Path $releaseRoot) {
     throw "Release directory already exists: $releaseRoot"
 }
 
-New-Item -ItemType Directory -Path $publishDir, $installerProjectDir | Out-Null
+New-Item -ItemType Directory -Path $publishDir, $printAgentPublishDir, $installerProjectDir | Out-Null
 
 dotnet publish (Join-Path $repoRoot "src\YiboLabel.App\YiboLabel.App.csproj") `
     -c $Configuration `
@@ -36,7 +37,7 @@ dotnet publish (Join-Path $repoRoot "src\YiboLabel.PrintAgent\YiboLabel.PrintAge
     -c $Configuration `
     -r win-x86 `
     --self-contained true `
-    -o $publishDir
+    -o $printAgentPublishDir
 
 dotnet publish (Join-Path $repoRoot "src\YiboLabel.Desktop\YiboLabel.Desktop.csproj") `
     -c $Configuration `

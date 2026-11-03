@@ -7,6 +7,7 @@ namespace YiboLabel.PrintCore;
 public sealed class VendorDllPrinterChannel : IDisposable
 {
     private const int UsbServiceOffset = 0x2C;
+    private const string VendorDllFileName = "DPrintCore.dll";
     private readonly IntPtr moduleHandle;
     private readonly IntPtr commandService;
     private readonly IntPtr usbService;
@@ -24,6 +25,130 @@ public sealed class VendorDllPrinterChannel : IDisposable
     public string VendorDllDirectory { get; }
 
     public string DevicePath { get; }
+
+    public static VendorDllProbeReport Probe(string devicePath, string? vendorDllDirectory = null)
+    {
+        var steps = new List<VendorDllProbeStep>();
+        if (string.IsNullOrWhiteSpace(devicePath))
+        {
+            steps.Add(FailedStep("device-path", "缺少 USB devicePath。", null));
+            return new VendorDllProbeReport(false, "缺少 USB devicePath。", steps);
+        }
+
+        var resolvedVendorDllDirectory = string.IsNullOrWhiteSpace(vendorDllDirectory) ? VendorDllDefaults.InstallDirectory : vendorDllDirectory;
+        var directoryExists = Directory.Exists(resolvedVendorDllDirectory);
+        steps.Add(new VendorDllProbeStep(
+            "vendor-dll-directory",
+            directoryExists ? "passed" : "failed",
+            directoryExists ? "厂商 DLL 目录存在。" : "厂商 DLL 目录不存在。",
+            resolvedVendorDllDirectory));
+        if (!directoryExists)
+        {
+            return new VendorDllProbeReport(false, "厂商 DLL 目录不存在。", steps);
+        }
+
+        var dllPath = Path.Combine(resolvedVendorDllDirectory, VendorDllFileName);
+        var dllExists = File.Exists(dllPath);
+        steps.Add(new VendorDllProbeStep(
+            "vendor-dll-file",
+            dllExists ? "passed" : "failed",
+            dllExists ? "DPrintCore.dll 存在。" : "DPrintCore.dll 不存在。",
+            dllPath));
+        if (!dllExists)
+        {
+            return new VendorDllProbeReport(false, "DPrintCore.dll 不存在。", steps);
+        }
+
+        if (!NativeMethods.SetDllDirectory(resolvedVendorDllDirectory))
+        {
+            var error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            steps.Add(FailedStep("vendor-dll-load", "设置厂商 DLL 搜索目录失败。", error));
+            return new VendorDllProbeReport(false, "设置厂商 DLL 搜索目录失败。", steps);
+        }
+
+        var moduleHandle = NativeMethods.LoadLibrary(dllPath);
+        steps.Add(new VendorDllProbeStep(
+            "vendor-dll-load",
+            moduleHandle != IntPtr.Zero ? "passed" : "failed",
+            moduleHandle != IntPtr.Zero ? "DPrintCore.dll 可加载。" : "DPrintCore.dll 加载失败。",
+            moduleHandle != IntPtr.Zero ? dllPath : new Win32Exception(Marshal.GetLastWin32Error()).Message));
+        if (moduleHandle == IntPtr.Zero)
+        {
+            return new VendorDllProbeReport(false, "DPrintCore.dll 加载失败。", steps);
+        }
+
+        try
+        {
+            var createProc = NativeMethods.GetProcAddress(moduleHandle, "getCommandPrintServiceInterface");
+            steps.Add(new VendorDllProbeStep(
+                "factory",
+                createProc != IntPtr.Zero ? "passed" : "failed",
+                createProc != IntPtr.Zero ? "厂商打印 factory 存在。" : "厂商打印 factory 不存在。",
+                "getCommandPrintServiceInterface"));
+            if (createProc == IntPtr.Zero)
+            {
+                return new VendorDllProbeReport(false, "厂商打印 factory 不存在。", steps);
+            }
+
+            var create = Marshal.GetDelegateForFunctionPointer<CreateInterfaceFn>(createProc);
+            var createResult = create(out var commandService);
+            if (createResult != 0 || commandService == IntPtr.Zero)
+            {
+                steps.Add(FailedStep("factory", "创建厂商打印服务失败。", $"result={createResult}"));
+                return new VendorDllProbeReport(false, "创建厂商打印服务失败。", steps);
+            }
+
+            var serviceVtable = Marshal.ReadIntPtr(commandService);
+            var initSlot = Marshal.ReadIntPtr(serviceVtable, 0);
+            var init = Marshal.GetDelegateForFunctionPointer<ThisCallIntPtrArgFn>(initSlot);
+            var initResult = init(commandService, IntPtr.Zero);
+            if (initResult != 1)
+            {
+                steps.Add(FailedStep("usb-service", "初始化 USB service 失败。", $"result={initResult}"));
+                return new VendorDllProbeReport(false, "初始化 USB service 失败。", steps);
+            }
+
+            var usbService = Marshal.ReadIntPtr(commandService, UsbServiceOffset);
+            steps.Add(new VendorDllProbeStep(
+                "usb-service",
+                usbService != IntPtr.Zero ? "passed" : "failed",
+                usbService != IntPtr.Zero ? "USB service 已初始化。" : "USB service 指针为空。",
+                usbService != IntPtr.Zero ? $"0x{usbService.ToInt64():x}" : null));
+            if (usbService == IntPtr.Zero)
+            {
+                return new VendorDllProbeReport(false, "USB service 指针为空。", steps);
+            }
+
+            var usbVtable = Marshal.ReadIntPtr(usbService);
+            var openSlot = Marshal.ReadIntPtr(usbVtable, IntPtr.Size * 6);
+            var open = Marshal.GetDelegateForFunctionPointer<ThisCallStringArgFn>(openSlot);
+            var openResult = open(usbService, devicePath);
+            if (openResult == 0)
+            {
+                CloseUsbService(usbService);
+            }
+
+            steps.Add(new VendorDllProbeStep(
+                "device-path-open",
+                openResult == 0 ? "passed" : "failed",
+                openResult == 0 ? "USB devicePath 可打开。" : "USB devicePath 打开失败。",
+                openResult == 0 ? devicePath : $"result={openResult}; {devicePath}"));
+
+            return new VendorDllProbeReport(
+                openResult == 0,
+                openResult == 0 ? "Printer USB connection is available." : "USB devicePath 打开失败。",
+                steps);
+        }
+        catch (Exception ex)
+        {
+            steps.Add(FailedStep("vendor-probe", "厂商通道探测异常。", $"{ex.GetType().Name}: {ex.Message}"));
+            return new VendorDllProbeReport(false, "厂商通道探测异常。", steps);
+        }
+        finally
+        {
+            NativeMethods.FreeLibrary(moduleHandle);
+        }
+    }
 
     public static VendorDllPrinterChannel Open(string devicePath, string? vendorDllDirectory = null)
     {
@@ -43,7 +168,7 @@ public sealed class VendorDllPrinterChannel : IDisposable
             throw new Win32Exception(Marshal.GetLastWin32Error(), $"Failed to set DLL directory: {resolvedVendorDllDirectory}");
         }
 
-        var dllPath = Path.Combine(resolvedVendorDllDirectory, "DPrintCore.dll");
+        var dllPath = Path.Combine(resolvedVendorDllDirectory, VendorDllFileName);
         var moduleHandle = NativeMethods.LoadLibrary(dllPath);
         if (moduleHandle == IntPtr.Zero)
         {
@@ -156,10 +281,7 @@ public sealed class VendorDllPrinterChannel : IDisposable
         {
             if (usbService != IntPtr.Zero)
             {
-                var usbVtable = Marshal.ReadIntPtr(usbService);
-                var closeSlot = Marshal.ReadIntPtr(usbVtable, IntPtr.Size * 9);
-                var close = Marshal.GetDelegateForFunctionPointer<ThisCallNoArgIntFn>(closeSlot);
-                close(usbService);
+                CloseUsbService(usbService);
             }
         }
         catch
@@ -179,6 +301,19 @@ public sealed class VendorDllPrinterChannel : IDisposable
         return normalizedText.EndsWith('\n')
             ? normalizedText.Replace("\n", "\r\n", StringComparison.Ordinal)
             : normalizedText.Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
+    }
+
+    private static VendorDllProbeStep FailedStep(string stage, string message, string? detail)
+    {
+        return new VendorDllProbeStep(stage, "failed", message, detail);
+    }
+
+    private static void CloseUsbService(IntPtr usbService)
+    {
+        var usbVtable = Marshal.ReadIntPtr(usbService);
+        var closeSlot = Marshal.ReadIntPtr(usbVtable, IntPtr.Size * 9);
+        var close = Marshal.GetDelegateForFunctionPointer<ThisCallNoArgIntFn>(closeSlot);
+        close(usbService);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -211,3 +346,7 @@ public sealed class VendorDllPrinterChannel : IDisposable
         public static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
     }
 }
+
+public sealed record VendorDllProbeReport(bool IsAvailable, string Message, List<VendorDllProbeStep> Steps);
+
+public sealed record VendorDllProbeStep(string Stage, string Status, string Message, string? Detail);

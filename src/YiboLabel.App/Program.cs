@@ -13,7 +13,10 @@ builder.Services.AddSingleton<PrintDiagnosticsService>();
 builder.Services.AddSingleton<PrinterCalibrationStore>();
 builder.Services.AddSingleton<DataManagementService>();
 builder.Services.AddSingleton<TsplBuilder>();
+builder.Services.AddSingleton<LabelPrintOutputRenderer>();
 builder.Services.AddSingleton<PrintAgentClient>();
+builder.Services.AddSingleton<VendorUsbPrinterChannel>();
+builder.Services.AddSingleton<WindowsQueuePrinterChannel>();
 builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
@@ -50,6 +53,19 @@ if (resolvedWebRoot is not null)
 
 app.MapYiboLabelApi();
 
+var demoOutputDirectory = Environment.GetEnvironmentVariable("YIBOLABEL_DEMO_OUTPUT_DIRECTORY");
+if (!string.IsNullOrWhiteSpace(demoOutputDirectory))
+{
+    app.MapPost("/api/demo/export-pdf", async (DemoPdfExportRequest request) =>
+    {
+        var pdfBytes = Convert.FromBase64String(request.ContentBase64);
+        Directory.CreateDirectory(demoOutputDirectory);
+        var path = Path.Combine(demoOutputDirectory, "精品咖啡标签-演示.pdf");
+        await File.WriteAllBytesAsync(path, pdfBytes);
+        return Results.Ok(new { fileName = Path.GetFileName(path) });
+    });
+}
+
 app.MapGet("/", SendIndexOrNotFound);
 app.MapFallback(SendIndexOrNotFound);
 
@@ -83,3 +99,5 @@ static string? ResolveWebRoot()
 
     return candidates.FirstOrDefault(Directory.Exists);
 }
+
+sealed record DemoPdfExportRequest(string ContentBase64);

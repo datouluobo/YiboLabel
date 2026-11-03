@@ -3,6 +3,7 @@ setlocal
 
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
+set "DESKTOP_ARGS=%*"
 
 set "PRINT_AGENT_PROJECT=%REPO_ROOT%\src\YiboLabel.PrintAgent\YiboLabel.PrintAgent.csproj"
 set "DESKTOP_PROJECT=%REPO_ROOT%\src\YiboLabel.Desktop\YiboLabel.Desktop.csproj"
@@ -38,6 +39,10 @@ echo Building app backend...
 dotnet build "%APP_PROJECT%"
 if errorlevel 1 goto :fail
 
+echo Building print agent...
+dotnet build "src\YiboLabel.PrintAgent\YiboLabel.PrintAgent.csproj"
+if errorlevel 1 goto :fail
+
 echo Building desktop shell...
 dotnet build "%DESKTOP_PROJECT%"
 if errorlevel 1 goto :fail
@@ -48,7 +53,7 @@ if not exist "%DESKTOP_EXE%" (
 )
 
 echo Starting YiboLabel desktop window...
-start "" "%DESKTOP_EXE%"
+start "" "%DESKTOP_EXE%" %DESKTOP_ARGS%
 
 echo YiboLabel launch requested.
 echo Frontend entry: %FRONTEND_INDEX%

@@ -12,16 +12,39 @@ namespace YiboLabel.Desktop;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        Application.Run(new MainForm(DesktopLaunchOptions.Parse(args)));
+    }
+}
+
+internal sealed record DesktopLaunchOptions(bool DemoMode, string? DemoScenario, string? DemoOutputDirectory)
+{
+    public static DesktopLaunchOptions Parse(string[] args)
+    {
+        var demoMode = args.Any(argument => string.Equals(argument, "--demo", StringComparison.OrdinalIgnoreCase));
+        return new DesktopLaunchOptions(demoMode, ReadOption(args, "--scenario"), ReadOption(args, "--demo-output"));
+    }
+
+    private static string? ReadOption(string[] args, string optionName)
+    {
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (string.Equals(args[index], optionName, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[index + 1].Trim();
+            }
+        }
+
+        return null;
     }
 }
 
 internal sealed class MainForm : Form
 {
     private const string AppUrl = "http://127.0.0.1:5076";
+    private static readonly Size DemoWindowSize = new(1600, 900);
     private const int ResizeBorderThickness = 8;
     private const int WsThickframe = 0x00040000;
     private const int WsMinimizebox = 0x00020000;
@@ -64,6 +87,9 @@ internal sealed class MainForm : Form
         "window-state.json");
 
     private readonly WebView2 webView;
+    private readonly bool demoMode;
+    private readonly string? demoScenario;
+    private readonly string? demoOutputDirectory;
     private Process? backendProcess;
     private bool closeConfirmed;
     private bool closeRequestInFlight;
@@ -75,23 +101,34 @@ internal sealed class MainForm : Form
         get
         {
             var createParams = base.CreateParams;
-            createParams.Style |= WsThickframe | WsMinimizebox | WsMaximizebox | WsSysmenu;
+            createParams.Style |= WsMinimizebox | WsSysmenu;
+            if (!demoMode)
+            {
+                createParams.Style |= WsThickframe | WsMaximizebox;
+            }
             return createParams;
         }
     }
 
-    public MainForm()
+    public MainForm(DesktopLaunchOptions launchOptions)
     {
-        Text = $"YiboLabel {GetDesktopVersion()}";
+        demoMode = launchOptions.DemoMode;
+        demoScenario = launchOptions.DemoScenario;
+        demoOutputDirectory = launchOptions.DemoOutputDirectory;
+        Text = "YiboLabel";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Width = 1600;
-        Height = 980;
+        Size = demoMode ? DemoWindowSize : new Size(1600, 980);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1640, 760);
+        MinimumSize = demoMode ? DemoWindowSize : new Size(1640, 760);
+        MaximumSize = demoMode ? DemoWindowSize : Size.Empty;
+        MaximizeBox = !demoMode;
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Color.FromArgb(243, 247, 252);
         SetStyle(ControlStyles.ResizeRedraw, true);
-        ApplyWindowState();
+        if (!demoMode)
+        {
+            ApplyWindowState();
+        }
         ApplyDesktopWindowEffects();
 
         webView = new WebView2
@@ -118,7 +155,7 @@ internal sealed class MainForm : Form
             await EnsureFrontendAsync();
             await webView.EnsureCoreWebView2Async();
             webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
-            webView.Source = new Uri(AppUrl);
+            webView.Source = BuildAppUri();
             SendWindowChromeState();
         }
         catch (Exception ex)
@@ -132,7 +169,10 @@ internal sealed class MainForm : Form
     {
         try
         {
-            SaveWindowState();
+            if (!demoMode)
+            {
+                SaveWindowState();
+            }
 
             if (backendProcess is { HasExited: false })
             {
@@ -167,7 +207,7 @@ internal sealed class MainForm : Form
         SendWindowChromeMessage("request-close");
     }
 
-    private static Process StartBackend()
+    private Process StartBackend()
     {
         var backendExe = ResolveBackendExePath();
         var startInfo = new ProcessStartInfo
@@ -178,6 +218,11 @@ internal sealed class MainForm : Form
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        if (!string.IsNullOrWhiteSpace(demoOutputDirectory))
+        {
+            startInfo.Environment["YIBOLABEL_DEMO_OUTPUT_DIRECTORY"] = demoOutputDirectory;
+        }
 
         return Process.Start(startInfo) ?? throw new InvalidOperationException("无法启动 YiboLabel 后端。");
     }
@@ -344,7 +389,14 @@ internal sealed class MainForm : Form
             }
 
             var type = typeElement.GetString();
-            if (type is "export-save-dialog" or "export-write-file" or "export-print-pdf")
+            if (type == "demo-progress" && demoMode)
+            {
+                var stage = payload.RootElement.TryGetProperty("stage", out var stageElement) ? stageElement.GetString() : null;
+                Text = string.IsNullOrWhiteSpace(stage) ? "YiboLabel" : $"YiboLabel · {stage}";
+                return;
+            }
+
+            if (type is "export-save-dialog" or "export-write-file" or "export-print-pdf" or "export-demo-pdf")
             {
                 await HandleExportMessageAsync(type, payload.RootElement);
                 return;
@@ -418,6 +470,10 @@ internal sealed class MainForm : Form
                     await PrintExportPdfAsync(payload);
                     SendExportResponse("export-print-pdf-result", requestId, new { success = true });
                     break;
+                case "export-demo-pdf":
+                    await PrintDemoPdfAsync(payload);
+                    SendExportResponse("export-demo-pdf-result", requestId, new { success = true });
+                    break;
             }
         }
         catch (Exception ex)
@@ -428,6 +484,7 @@ internal sealed class MainForm : Form
                     "export-save-dialog" => "export-save-dialog-result",
                     "export-write-file" => "export-write-file-result",
                     "export-print-pdf" => "export-print-pdf-result",
+                    "export-demo-pdf" => "export-demo-pdf-result",
                     _ => "export-result"
                 },
                 requestId,
@@ -449,6 +506,20 @@ internal sealed class MainForm : Form
             : null;
 
         var options = GetExportDialogOptions(format);
+        if (demoMode
+            && string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(demoOutputDirectory))
+        {
+            var path = Path.Combine(demoOutputDirectory, "精品咖啡标签-演示.pdf");
+            return new
+            {
+                success = true,
+                cancelled = false,
+                path,
+                fileName = Path.GetFileName(path)
+            };
+        }
+
         using var dialog = new SaveFileDialog
         {
             Title = "导出标签",
@@ -488,6 +559,16 @@ internal sealed class MainForm : Form
             "pdf" => ("PDF document (*.pdf)|*.pdf", ".pdf"),
             _ => throw new InvalidOperationException("未知导出格式。")
         };
+    }
+
+    private Uri BuildAppUri()
+    {
+        if (string.IsNullOrWhiteSpace(demoScenario))
+        {
+            return new Uri(AppUrl);
+        }
+
+        return new Uri($"{AppUrl}/?demoScenario={Uri.EscapeDataString(demoScenario)}");
     }
 
     private static string SanitizeFileName(string fileName, string extension)
@@ -546,6 +627,26 @@ internal sealed class MainForm : Form
         var orientation = payload.TryGetProperty("orientation", out var orientationElement)
             ? orientationElement.GetString()
             : (widthMm > heightMm ? "landscape" : "portrait");
+        await PrintPdfAsync(path, widthMm, heightMm, orientation);
+    }
+
+    private async Task PrintDemoPdfAsync(JsonElement payload)
+    {
+        if (!demoMode || string.IsNullOrWhiteSpace(demoOutputDirectory))
+        {
+            throw new InvalidOperationException("当前启动方式未配置演示 PDF 输出目录。");
+        }
+
+        var widthMm = payload.TryGetProperty("pageWidthMm", out var widthElement) ? widthElement.GetDouble() : 210d;
+        var heightMm = payload.TryGetProperty("pageHeightMm", out var heightElement) ? heightElement.GetDouble() : 297d;
+        var orientation = payload.TryGetProperty("orientation", out var orientationElement)
+            ? orientationElement.GetString()
+            : (widthMm > heightMm ? "landscape" : "portrait");
+        await PrintPdfAsync(Path.Combine(demoOutputDirectory, "精品咖啡标签-演示.pdf"), widthMm, heightMm, orientation);
+    }
+
+    private async Task PrintPdfAsync(string path, double widthMm, double heightMm, string? orientation)
+    {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
         {
@@ -683,7 +784,7 @@ internal sealed class MainForm : Form
             }
         }
 
-        if (message.Msg == WmNchittest)
+        if (message.Msg == WmNchittest && !demoMode)
         {
             base.WndProc(ref message);
             if ((int)message.Result == HtClient)
@@ -757,6 +858,11 @@ internal sealed class MainForm : Form
 
     private void TogglePseudoMaximize()
     {
+        if (demoMode)
+        {
+            return;
+        }
+
         if (WindowState == FormWindowState.Minimized)
         {
             WindowState = FormWindowState.Normal;
@@ -829,9 +935,9 @@ internal sealed class MainForm : Form
     private void ConfigureSystemMenu(IntPtr menuHandle)
     {
         var canRestore = isPseudoMaximized || WindowState == FormWindowState.Minimized;
-        var canMoveOrSize = !isPseudoMaximized && WindowState == FormWindowState.Normal;
+        var canMoveOrSize = !demoMode && !isPseudoMaximized && WindowState == FormWindowState.Normal;
         var canMinimize = WindowState != FormWindowState.Minimized;
-        var canMaximize = !isPseudoMaximized && WindowState != FormWindowState.Minimized;
+        var canMaximize = !demoMode && !isPseudoMaximized && WindowState != FormWindowState.Minimized;
 
         EnableMenuItem(menuHandle, ScRestore, MfBycommand | (canRestore ? MfEnabled : MfGrayED));
         EnableMenuItem(menuHandle, ScMove, MfBycommand | (canMoveOrSize ? MfEnabled : MfGrayED));
@@ -867,6 +973,11 @@ internal sealed class MainForm : Form
 
     private void OnWindowBoundsChanged(object? sender, EventArgs eventArgs)
     {
+        if (demoMode)
+        {
+            return;
+        }
+
         if (WindowState == FormWindowState.Maximized)
         {
             ApplyPseudoMaximize();

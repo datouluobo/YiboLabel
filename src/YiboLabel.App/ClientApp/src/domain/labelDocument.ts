@@ -35,6 +35,8 @@ export const createBlankDocument = (name = '未命名标签'): LabelDocument =>
     heightMm: 30,
     sourceSpecId: null,
     sourceSpecName: '默认 40 x 30 mm',
+    printerDevicePath: null,
+    printTargetId: null,
     copies: 1,
     darkness: 8,
     gapMm: 2,
@@ -42,7 +44,12 @@ export const createBlankDocument = (name = '未命名标签'): LabelDocument =>
     printInvert: false,
     printOffsetXMm: 0,
     printOffsetYMm: 0,
+    systemPrintPaperKind: 'label',
+    systemPrintMarginMm: 0,
+    systemPrintScaleMode: 'actual',
+    systemPrintOrientation: 'auto',
     calibrationPrinterDevicePath: null,
+    calibrationPrintTargetId: null,
     calibrationProfileId: null,
     printCalibrationState: 'unset',
     printCalibrationLabel: null,
@@ -107,6 +114,8 @@ export function normalizeDocument(document: LabelDocument): LabelDocument {
     heightMm,
     sourceSpecId: document.sourceSpecId ?? null,
     sourceSpecName: document.sourceSpecName?.trim() || null,
+    printerDevicePath: document.printerDevicePath?.trim() || null,
+    printTargetId: document.printTargetId?.trim() || null,
     copies: clamp(Math.round(document.copies || 1), 1, 99),
     darkness: clamp(roundTo(document.darkness || 8, 0.1), 1, 15),
     gapMm: clamp(roundTo(document.gapMm || 2, 0.1), 0, 20),
@@ -114,7 +123,12 @@ export function normalizeDocument(document: LabelDocument): LabelDocument {
     printInvert: Boolean(document.printInvert),
     printOffsetXMm: clamp(roundTo(document.printOffsetXMm ?? 0, 0.1), -20, 20),
     printOffsetYMm: clamp(roundTo(document.printOffsetYMm ?? 0, 0.1), -20, 20),
+    systemPrintPaperKind: normalizeSystemPrintPaperKind(document.systemPrintPaperKind),
+    systemPrintMarginMm: clamp(roundTo(document.systemPrintMarginMm ?? 0, 0.1), 0, 50),
+    systemPrintScaleMode: normalizeSystemPrintScaleMode(document.systemPrintScaleMode),
+    systemPrintOrientation: normalizeSystemPrintOrientation(document.systemPrintOrientation),
     calibrationPrinterDevicePath: document.calibrationPrinterDevicePath ?? null,
+    calibrationPrintTargetId: document.calibrationPrintTargetId?.trim() || null,
     calibrationProfileId: document.calibrationProfileId ?? null,
     printCalibrationState: normalizePrintCalibrationState(document.printCalibrationState),
     printCalibrationLabel: document.printCalibrationLabel?.trim() || null,
@@ -148,8 +162,6 @@ export function normalizeElement(element: LabelElement, document: LabelDocument,
     locked: Boolean(element.locked),
     hidden: Boolean(element.hidden),
     zIndex: element.zIndex ?? index,
-    lexiconGroupIds: [...new Set(element.lexiconGroupIds ?? [])],
-    defaultLexiconGroupId: element.defaultLexiconGroupId ?? null,
   }
 
   if (normalizedType === 'text') {
@@ -364,6 +376,18 @@ function normalizePrintCalibrationState(state: LabelDocument['printCalibrationSt
   }
 
   return 'unset'
+}
+
+function normalizeSystemPrintPaperKind(kind: LabelDocument['systemPrintPaperKind']) {
+  return kind === 'a4' || kind === 'letter' ? kind : 'label'
+}
+
+function normalizeSystemPrintScaleMode(mode: LabelDocument['systemPrintScaleMode']) {
+  return mode === 'fit' || mode === 'fill' ? mode : 'actual'
+}
+
+function normalizeSystemPrintOrientation(orientation: LabelDocument['systemPrintOrientation']) {
+  return orientation === 'portrait' || orientation === 'landscape' ? orientation : 'auto'
 }
 
 export function roundTo(value: number, step: number) {

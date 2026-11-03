@@ -16,7 +16,7 @@ const productHighlights = [
   {
     icon: BookOpen,
     title: '词库填充',
-    detail: '把常用内容维护成词库分组，拖放或绑定到文本、条码、二维码元素。',
+    detail: '把常用内容维护在词库文件夹中，拖放条目到文本、条码、二维码元素。',
   },
   {
     icon: Database,

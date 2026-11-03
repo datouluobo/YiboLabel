@@ -5,6 +5,13 @@ import { getDefaultElementName, serializeDocument } from './labelDocument'
 export type EditorPanelMode = 'inspector' | 'document-spec' | 'print-calibration'
 export type WorkspaceSurface = 'editor' | 'print-check'
 export type PrintCalibrationState = 'default' | 'calibrated' | 'unconfirmed' | 'unset'
+export type PrintOutputKind = 'tspl' | 'bitmap' | 'pdf' | 'unknown'
+export type PrintOutputPlan = {
+  channelKind: string | null
+  channelLabel: string
+  outputKind: PrintOutputKind
+  outputLabel: string
+}
 export type PrintCheckStatus = 'pass' | 'warn' | 'fail'
 export type PrintCheckCategory = 'device' | 'calibration' | 'document' | 'content' | 'layout' | 'output'
 export type PrintCheckFilter = 'all' | 'issues'
@@ -50,6 +57,7 @@ export type PrintCheckReport = {
   passCount: number
   calibrationState: PrintCalibrationState
   calibrationLabel: string
+  outputPlan: PrintOutputPlan
   quickPrintAllowed: boolean
   requiresReview: boolean
   pageStatus: PrintCheckStatus
@@ -76,7 +84,15 @@ export function resolvePrintCalibrationState(document: LabelDocument, currentPri
     return 'unset'
   }
 
-  if (!document.calibrationPrinterDevicePath || document.calibrationPrinterDevicePath !== currentPrinter.devicePath) {
+  if (currentPrinter.channelKind === 'windows-queue') {
+    return 'default'
+  }
+
+  const targetMatches =
+    document.calibrationPrintTargetId
+      ? document.calibrationPrintTargetId === currentPrinter.targetId
+      : Boolean(currentPrinter.devicePath && document.calibrationPrinterDevicePath && document.calibrationPrinterDevicePath === currentPrinter.devicePath)
+  if (!targetMatches) {
     return 'unset'
   }
 
@@ -92,9 +108,61 @@ export function getPrintCalibrationLabel(document: LabelDocument, currentPrinter
   return calibrationStateLabels[state]
 }
 
+export function resolvePrintOutputPlan(currentPrinter: PrinterEndpoint | null): PrintOutputPlan {
+  if (!currentPrinter) {
+    return {
+      channelKind: null,
+      channelLabel: '未选择打印通道',
+      outputKind: 'unknown',
+      outputLabel: '未确定',
+    }
+  }
+
+  if (currentPrinter.channelKind === 'vendor-usb' && currentPrinter.capabilities.supportsRawTspl) {
+    return {
+      channelKind: currentPrinter.channelKind,
+      channelLabel: '专用 USB 通道',
+      outputKind: 'tspl',
+      outputLabel: 'TSPL',
+    }
+  }
+
+  if (currentPrinter.capabilities.supportsBitmap) {
+    return {
+      channelKind: currentPrinter.channelKind,
+      channelLabel: currentPrinter.channelKind === 'windows-queue' ? 'Windows 系统打印队列' : currentPrinter.channelKind,
+      outputKind: 'bitmap',
+      outputLabel: 'Bitmap 位图',
+    }
+  }
+
+  if (currentPrinter.capabilities.supportsPdf) {
+    return {
+      channelKind: currentPrinter.channelKind,
+      channelLabel: currentPrinter.channelKind === 'windows-queue' ? 'Windows 系统打印队列' : currentPrinter.channelKind,
+      outputKind: 'pdf',
+      outputLabel: 'PDF',
+    }
+  }
+
+  return {
+    channelKind: currentPrinter.channelKind,
+    channelLabel: currentPrinter.channelKind,
+    outputKind: 'unknown',
+    outputLabel: '未支持',
+  }
+}
+
 export function createPrintCheckSignature(document: LabelDocument, currentPrinter: PrinterEndpoint | null) {
+  const signatureDocument = JSON.parse(serializeDocument(document)) as LabelDocument
+  signatureDocument.lastPrintCheckSignature = null
+  const outputPlan = resolvePrintOutputPlan(currentPrinter)
+
   return JSON.stringify({
-    document: JSON.parse(serializeDocument(document)),
+    document: signatureDocument,
+    printTargetId: currentPrinter?.targetId ?? null,
+    channelKind: currentPrinter?.channelKind ?? null,
+    outputKind: outputPlan.outputKind,
     printerDevicePath: currentPrinter?.devicePath ?? null,
     calibrationState: resolvePrintCalibrationState(document, currentPrinter),
   })
@@ -104,6 +172,7 @@ export function buildPrintCheckReport(args: {
   document: LabelDocument
   currentPrinter: PrinterEndpoint | null
   activeTabDirty: boolean
+  approvedSignature?: string | null
   visibleElements: LabelElement[]
   overlapSummary: ElementOverlapSummary
 }) {
@@ -111,15 +180,18 @@ export function buildPrintCheckReport(args: {
     document,
     currentPrinter,
     activeTabDirty,
+    approvedSignature,
     visibleElements,
     overlapSummary,
   } = args
 
   const calibrationState = resolvePrintCalibrationState(document, currentPrinter)
   const calibrationLabel = calibrationStateLabels[calibrationState]
+  const outputPlan = resolvePrintOutputPlan(currentPrinter)
   const items: PrintCheckItem[] = [
     ...buildDeviceItems(currentPrinter),
-    ...buildCalibrationItems(calibrationState),
+    buildOutputFormatItem(outputPlan),
+    ...buildCalibrationItems(calibrationState, currentPrinter),
     ...buildDocumentItems(document),
     ...buildContentItems(visibleElements),
     ...buildLayoutItems(document, visibleElements, overlapSummary),
@@ -133,9 +205,9 @@ export function buildPrintCheckReport(args: {
   const signature = createPrintCheckSignature(document, currentPrinter)
   const quickPrintAllowed =
     blockingCount === 0
-    && calibrationState !== 'unset'
     && currentPrinter?.isAvailable === true
-    && document.lastPrintCheckSignature === signature
+    && (currentPrinter.channelKind !== 'vendor-usb' || calibrationState !== 'unset')
+    && approvedSignature === signature
 
   return {
     signature,
@@ -146,11 +218,29 @@ export function buildPrintCheckReport(args: {
     passCount,
     calibrationState,
     calibrationLabel,
+    outputPlan,
     quickPrintAllowed,
     requiresReview: !quickPrintAllowed,
     pageStatus: blockingCount > 0 ? 'fail' : warningCount > 0 ? 'warn' : 'pass',
     pageTitle: blockingCount > 0 ? '暂不可打印' : warningCount > 0 ? '建议处理后打印' : '可直接打印',
   } satisfies PrintCheckReport
+}
+
+function buildOutputFormatItem(outputPlan: PrintOutputPlan): PrintCheckItem {
+  const supported = outputPlan.outputKind !== 'unknown'
+  return {
+    id: 'device-output-format',
+    category: 'device',
+    status: supported ? 'pass' : 'fail',
+    title: supported ? '已确定打印输出格式' : '没有可用输出格式',
+    detail: supported
+      ? `${outputPlan.channelLabel} · ${outputPlan.outputLabel}`
+      : `${outputPlan.channelLabel} 没有暴露可用的 TSPL、位图或 PDF 输出能力。`,
+    actionHint: supported ? undefined : '切换到支持的打印目标，或刷新打印机列表。',
+    target: { kind: 'global' },
+    blocksPrinting: !supported,
+    sortOrder: 40,
+  }
 }
 
 function buildDeviceItems(currentPrinter: PrinterEndpoint | null): PrintCheckItem[] {
@@ -199,10 +289,39 @@ function buildDeviceItems(currentPrinter: PrinterEndpoint | null): PrintCheckIte
           blocksPrinting: true,
           sortOrder: 20,
         },
+    {
+      id: 'device-channel-supported',
+      category: 'device',
+      status: currentPrinter ? 'pass' : 'fail',
+      title: currentPrinter ? '打印通道可用于当前输出' : '未选择打印通道',
+      detail: currentPrinter
+        ? currentPrinter.channelKind === 'windows-queue'
+          ? '当前目标使用 Windows 系统打印队列。'
+          : '当前目标使用专用 USB 通道。'
+        : '请选择可用打印目标。',
+      target: { kind: 'global' },
+      blocksPrinting: !currentPrinter,
+      sortOrder: 30,
+    },
   ]
 }
 
-function buildCalibrationItems(calibrationState: PrintCalibrationState): PrintCheckItem[] {
+function buildCalibrationItems(calibrationState: PrintCalibrationState, currentPrinter: PrinterEndpoint | null): PrintCheckItem[] {
+  if (currentPrinter?.channelKind === 'windows-queue') {
+    return [
+      {
+        id: 'calibration-state',
+        category: 'calibration',
+        status: 'pass',
+        title: '系统打印目标无需标签机校准',
+        detail: '当前目标使用 Windows 系统打印队列，标签机偏移、浓度和反相设置不会作为阻断条件。',
+        target: { kind: 'global' },
+        blocksPrinting: false,
+        sortOrder: 100,
+      },
+    ]
+  }
+
   const status: PrintCheckStatus = calibrationState === 'unset' || calibrationState === 'unconfirmed' ? 'warn' : 'pass'
   return [
     {

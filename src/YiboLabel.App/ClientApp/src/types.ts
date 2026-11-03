@@ -2,11 +2,33 @@ export type ElementType = 'text' | 'barcode' | 'qrcode' | 'line' | 'rectangle' |
 
 export interface PrinterEndpoint {
   id: string
+  targetId: string
   displayName: string
-  devicePath: string
+  devicePath?: string | null
+  queueName?: string | null
+  channelKind: 'windows-queue' | 'vendor-usb'
+  identity: string
+  capabilities: PrintTargetCapabilities
+  status: PrintTargetStatus
   driverName: string
   isAvailable: boolean
   statusMessage: string
+}
+
+export interface PrintTargetCapabilities {
+  outputFormats: string[]
+  dpi: number[]
+  paperKinds: string[]
+  supportsRawTspl: boolean
+  supportsBitmap: boolean
+  supportsPdf: boolean
+  supportsCalibration: boolean
+}
+
+export interface PrintTargetStatus {
+  state: string
+  message: string
+  detail?: string | null
 }
 
 export interface AppStateResponse {
@@ -75,6 +97,7 @@ export interface LabelDocument {
   sourceSpecId?: string | null
   sourceSpecName?: string | null
   printerDevicePath?: string | null
+  printTargetId?: string | null
   copies: number
   darkness: number
   gapMm: number
@@ -82,7 +105,12 @@ export interface LabelDocument {
   printInvert: boolean
   printOffsetXMm: number
   printOffsetYMm: number
+  systemPrintPaperKind?: 'label' | 'a4' | 'letter'
+  systemPrintMarginMm?: number
+  systemPrintScaleMode?: 'actual' | 'fit' | 'fill'
+  systemPrintOrientation?: 'auto' | 'portrait' | 'landscape'
   calibrationPrinterDevicePath?: string | null
+  calibrationPrintTargetId?: string | null
   calibrationProfileId?: string | null
   printCalibrationState?: 'default' | 'calibrated' | 'unconfirmed' | 'unset'
   printCalibrationLabel?: string | null
@@ -102,8 +130,6 @@ export interface BaseElement {
   locked?: boolean
   hidden?: boolean
   zIndex?: number
-  lexiconGroupIds?: string[]
-  defaultLexiconGroupId?: string | null
 }
 
 export interface TextElement extends BaseElement {
@@ -179,13 +205,19 @@ export interface MoveTemplateRequest {
 
 export interface PrintRequest {
   document: LabelDocument
+  printTargetIdOverride?: string
   devicePathOverride?: string
 }
 
 export interface PrintResult {
+  printTargetId: string
+  channelKind: string
+  displayName: string
   devicePath: string
   copies: number
   tsplPath: string
+  outputKind: 'tspl' | 'bitmap' | 'pdf'
+  outputFormat: string
   agentOutput: string
 }
 
@@ -193,6 +225,7 @@ export interface PrinterCalibrationRecord {
   schemaVersion: number
   id: string
   devicePath: string
+  printTargetId: string
   printerName: string
   isDefault: boolean
   state: 'default' | 'calibrated' | 'unconfirmed' | 'unset'
@@ -208,6 +241,7 @@ export interface PrinterCalibrationRecord {
 export interface SavePrinterCalibrationRequest {
   id?: string | null
   devicePath: string
+  printTargetId: string
   printerName: string
   isDefault?: boolean
   state: 'default' | 'calibrated' | 'unconfirmed' | 'unset'

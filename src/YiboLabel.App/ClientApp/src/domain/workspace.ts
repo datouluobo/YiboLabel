@@ -22,7 +22,6 @@ export type EditorTab = {
 
 export type EditorTabOrigin = 'blank' | 'imported' | 'template' | 'detached'
 type WorkspaceSurface = 'editor' | 'print-check'
-type LegacyWorkspaceSurface = WorkspaceSurface | 'templates' | 'lexicons' | 'about'
 
 export type ClosedTabSnapshot = {
   templateId: string | null
@@ -90,6 +89,7 @@ export function normalizeEditorTab(
 ): EditorTab {
   const normalizedDocument = normalizeDocument(tab.document)
   const validSelection = (tab.selectedElementIds ?? []).filter((id) => normalizedDocument.elements.some((element) => element.id === id))
+  const lastSavedSnapshot = normalizeSavedSnapshot(tab.lastSavedSnapshot, normalizedDocument, serializeTabSnapshot)
   return {
     id: tab.id || createId(),
     templateId: tab.templateId ?? null,
@@ -97,11 +97,25 @@ export function normalizeEditorTab(
     document: normalizedDocument,
     selectedElementIds: validSelection,
     history: normalizeHistory(tab.history),
-    lastSavedSnapshot:
-      tab.lastSavedSnapshot ||
-      serializeTabSnapshot({
-        document: normalizedDocument,
-      }),
+    lastSavedSnapshot,
+  }
+}
+
+function normalizeSavedSnapshot(
+  snapshot: string | undefined,
+  fallbackDocument: LabelDocument,
+  serializeTabSnapshot: (tab: Pick<EditorTab, 'document'>) => string,
+) {
+  if (!snapshot) {
+    return serializeTabSnapshot({ document: fallbackDocument })
+  }
+
+  try {
+    const parsed = JSON.parse(snapshot) as { document?: LabelDocument } | LabelDocument
+    const document = 'document' in parsed && parsed.document ? parsed.document : parsed as LabelDocument
+    return serializeTabSnapshot({ document: normalizeDocument(document) })
+  } catch {
+    return snapshot
   }
 }
 
@@ -114,8 +128,8 @@ export function readWorkspaceSnapshot(): WorkspaceSnapshot | null {
 
     const parsed = JSON.parse(raw) as
       | WorkspaceSnapshot
-      | (Omit<WorkspaceSnapshot, 'version'> & { version: 10; ui?: Omit<NonNullable<WorkspaceSnapshot['ui']>, 'activeSurface'> & { activeSurface?: LegacyWorkspaceSurface } })
-      | (Omit<WorkspaceSnapshot, 'version'> & { version: 9; ui?: { activeSurface: LegacyWorkspaceSurface; lastEditorTabId: string | null; showDocumentDialog: boolean } })
+      | (Omit<WorkspaceSnapshot, 'version'> & { version: 10; ui?: Omit<NonNullable<WorkspaceSnapshot['ui']>, 'activeSurface'> & { activeSurface?: string } })
+      | (Omit<WorkspaceSnapshot, 'version'> & { version: 9; ui?: { activeSurface?: string; lastEditorTabId: string | null; showDocumentDialog: boolean } })
       | (Omit<WorkspaceSnapshot, 'version'> & { version: 8 })
       | (Omit<WorkspaceSnapshot, 'version'> & { version: 7 })
     if (!parsed || !Array.isArray(parsed.tabs)) {
@@ -139,7 +153,7 @@ export function readWorkspaceSnapshot(): WorkspaceSnapshot | null {
     }
 
     if (parsed.version === 10) {
-      const legacyUi = parsed.ui as { activeSurface?: LegacyWorkspaceSurface; lastEditorTabId?: string | null; activeEditorPanel?: 'inspector' | 'document-spec' | 'print-calibration' } | undefined
+      const legacyUi = parsed.ui as { activeSurface?: string; lastEditorTabId?: string | null; activeEditorPanel?: 'inspector' | 'document-spec' | 'print-calibration' } | undefined
       return {
         version: 11,
         activeTabId: parsed.activeTabId ?? null,
@@ -151,14 +165,14 @@ export function readWorkspaceSnapshot(): WorkspaceSnapshot | null {
           activeSurface: normalizeWorkspaceSurface(legacyUi?.activeSurface),
           lastEditorTabId: legacyUi?.lastEditorTabId ?? parsed.activeTabId ?? null,
           activeEditorPanel: legacyUi?.activeEditorPanel ?? 'inspector',
-          sidebarTab: legacyUi?.activeSurface === 'templates' ? 'templates' : 'elements',
+          sidebarTab: 'elements',
           previewTemplateId: null,
         },
       }
     }
 
     if (parsed.version === 9) {
-      const legacyUi = parsed.ui as { activeSurface?: LegacyWorkspaceSurface; lastEditorTabId?: string | null; showDocumentDialog?: boolean } | undefined
+      const legacyUi = parsed.ui as { activeSurface?: string; lastEditorTabId?: string | null; showDocumentDialog?: boolean } | undefined
       return {
         version: 11,
         activeTabId: parsed.activeTabId ?? null,
@@ -170,14 +184,14 @@ export function readWorkspaceSnapshot(): WorkspaceSnapshot | null {
           activeSurface: normalizeWorkspaceSurface(legacyUi?.activeSurface),
           lastEditorTabId: legacyUi?.lastEditorTabId ?? parsed.activeTabId ?? null,
           activeEditorPanel: legacyUi?.showDocumentDialog ? 'document-spec' : 'inspector',
-          sidebarTab: legacyUi?.activeSurface === 'templates' ? 'templates' : 'elements',
+          sidebarTab: 'elements',
           previewTemplateId: null,
         },
       }
     }
 
     if (parsed.version === 8) {
-      const legacyUi = parsed.ui as { activeSurface?: LegacyWorkspaceSurface; lastEditorTabId?: string | null; showDocumentDialog?: boolean } | undefined
+      const legacyUi = parsed.ui as { activeSurface?: string; lastEditorTabId?: string | null; showDocumentDialog?: boolean } | undefined
       return {
         version: 11,
         activeTabId: parsed.activeTabId ?? null,
@@ -189,7 +203,7 @@ export function readWorkspaceSnapshot(): WorkspaceSnapshot | null {
           activeSurface: normalizeWorkspaceSurface(legacyUi?.activeSurface),
           lastEditorTabId: legacyUi?.lastEditorTabId ?? parsed.activeTabId ?? null,
           activeEditorPanel: legacyUi?.showDocumentDialog ? 'document-spec' : 'inspector',
-          sidebarTab: legacyUi?.activeSurface === 'templates' ? 'templates' : 'elements',
+          sidebarTab: 'elements',
           previewTemplateId: null,
         },
       }
@@ -254,7 +268,7 @@ function inferTabOrigin(templateId: string | null): EditorTabOrigin {
   return templateId ? 'template' : 'blank'
 }
 
-function normalizeWorkspaceSurface(surface: LegacyWorkspaceSurface | undefined): WorkspaceSurface {
+function normalizeWorkspaceSurface(surface: string | undefined): WorkspaceSurface {
   if (surface === 'print-check') {
     return surface
   }

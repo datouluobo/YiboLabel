@@ -1,8 +1,7 @@
 import { CircleHelp, FilePlus2, RotateCcw, Upload } from 'lucide-react'
 import clsx from 'clsx'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type WheelEvent as ReactWheelEvent } from 'react'
 import { getElementsAtPoint, pointFromPointer, type Bounds, type RulerTick, type SnapLine } from '../domain/editorGeometry'
-import { createBindingOverlayLayouts } from '../domain/bindingOverlayLayout'
 import { getBarcodeLayout, getQrCodeLayout } from '../domain/codeElementLayout'
 import type { LexiconActionSource } from '../domain/lexiconActions'
 import { getLexiconDragPayload, setLexiconDragPayload } from '../domain/lexiconDragPayload'
@@ -32,7 +31,6 @@ type EditorCanvasPanelProps = {
   selectionBounds: Bounds | null
   snapLines: SnapLine[]
   marqueeBounds: Bounds | null
-  bindingOverlayElements: { elementId: string; names: string[] }[]
   inlineEditingElement: LabelElement | null
   inlineEditingValue: string
   recentClosedTabsCount: number
@@ -53,7 +51,6 @@ type EditorCanvasPanelProps = {
   onCreateFreshDocument: () => void
   onImportDdl: () => void
   onReopenLastClosedTab: () => void
-  onBindGroupToElement: (elementId: string, groupId: string, source?: LexiconActionSource) => void
   onApplyEntryToElement: (elementId: string, text: string, groupId: string | null, source?: LexiconActionSource) => void
 }
 
@@ -75,7 +72,6 @@ export function EditorCanvasPanel({
   selectionBounds,
   snapLines,
   marqueeBounds,
-  bindingOverlayElements,
   inlineEditingElement,
   inlineEditingValue,
   recentClosedTabsCount,
@@ -96,23 +92,10 @@ export function EditorCanvasPanel({
   onCreateFreshDocument,
   onImportDdl,
   onReopenLastClosedTab,
-  onBindGroupToElement,
   onApplyEntryToElement,
 }: EditorCanvasPanelProps) {
   const [dropTargetElementId, setDropTargetElementId] = useState<string | null>(null)
   const [dropFeedback, setDropFeedback] = useState<CanvasDropFeedback | null>(null)
-
-  const bindingOverlayLayouts = useMemo(() => createBindingOverlayLayouts({
-    items: bindingOverlayElements,
-    elements: resolvedVisibleElements,
-    canvasWidth: labelDocument.widthMm * canvasScale,
-    canvasHeight: labelDocument.heightMm * canvasScale,
-    scale: canvasScale,
-  }), [bindingOverlayElements, canvasScale, labelDocument.heightMm, labelDocument.widthMm, resolvedVisibleElements])
-  const bindingOverlayZIndex = useMemo(
-    () => Math.max(0, ...resolvedVisibleElements.map((element) => element.zIndex ?? 0)) + 2,
-    [resolvedVisibleElements],
-  )
 
   function readPlainDragPayload(event: ReactDragEvent<HTMLElement>) {
     return event.dataTransfer.getData('text/plain')
@@ -120,25 +103,9 @@ export function EditorCanvasPanel({
 
   function hasLexiconDragPayload(event: ReactDragEvent<HTMLElement>) {
     const types = Array.from(event.dataTransfer.types)
-    return types.includes('application/x-yibolabel-group-id')
-      || types.includes('application/x-yibolabel-entry-text')
+    return types.includes('application/x-yibolabel-entry-text')
       || types.includes('application/x-yibolabel-entry-group-id')
       || types.includes('text/plain')
-  }
-
-  function readDraggedGroupId(event: ReactDragEvent<HTMLElement>) {
-    const cachedPayload = getLexiconDragPayload()
-    if (cachedPayload?.kind === 'group') {
-      return cachedPayload.groupId
-    }
-
-    const directValue = event.dataTransfer.getData('application/x-yibolabel-group-id')
-    if (directValue) {
-      return directValue
-    }
-
-    const plainValue = readPlainDragPayload(event)
-    return plainValue.startsWith('yibolabel-group:') ? plainValue.slice('yibolabel-group:'.length) : ''
   }
 
   function readDraggedEntryText(event: ReactDragEvent<HTMLElement>) {
@@ -222,17 +189,8 @@ export function EditorCanvasPanel({
     }
 
     const entryText = readDraggedEntryText(event)
-    const groupId = readDraggedGroupId(event)
-    if (!entryText && !groupId) {
+    if (!entryText) {
       return null
-    }
-
-    if (groupId) {
-      if (isLexiconEnabledElement(targetElement)) {
-        return { elementId: targetElement.id, tone: 'valid', message: '绑定分组' }
-      }
-
-      return { elementId: targetElement.id, tone: 'invalid', message: '不可绑定：该元素不支持词库' }
     }
 
     if (targetElement.type === 'text') {
@@ -377,13 +335,9 @@ export function EditorCanvasPanel({
 
                   const entryText = readDraggedEntryText(event)
                   const entryGroupId = readDraggedEntryGroupId(event)
-                  const groupId = readDraggedGroupId(event)
                   if (entryText) {
                     onApplyEntryToElement(targetElement.id, entryText, entryGroupId, 'drag-drop')
-                    return
                   }
-
-                  onBindGroupToElement(targetElement.id, groupId, 'drag-drop')
                 }}
               >
                 {exporting ? null : <div className="grid-overlay" />}
@@ -419,29 +373,6 @@ export function EditorCanvasPanel({
                   </div>
                   )
                 ))}
-
-                {!exporting ? bindingOverlayLayouts.map((layout) => (
-                  <div
-                    key={layout.elementId}
-                    className="canvas-binding-badges"
-                    data-placement={layout.placement}
-                    style={{
-                      left: `${layout.left}px`,
-                      top: `${layout.top}px`,
-                      width: `${layout.width}px`,
-                      height: `${layout.height}px`,
-                      zIndex: bindingOverlayZIndex,
-                      '--binding-anchor-offset': `${layout.anchorOffset}px`,
-                    } as CSSProperties}
-                    aria-label={`已绑定分组：${layout.names.join('、')}`}
-                  >
-                    {layout.names.map((name, index) => (
-                      <div key={`${layout.elementId}-${index}-${name}`} className="canvas-binding-badge">
-                        {name}
-                      </div>
-                    ))}
-                  </div>
-                )) : null}
 
                 {!exporting && inlineEditingElement && isLexiconEnabledElement(inlineEditingElement) ? (
                   <InlineContentEditor

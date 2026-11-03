@@ -61,6 +61,73 @@ public sealed class TemplateStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_DoesNotPersistPrintRuntimeState()
+    {
+        var store = CreateStore();
+        var created = await store.CreateAsync(new SaveTemplateRequest
+        {
+            Name = "Alpha Label",
+            Document = CreateDocument("Alpha Label")
+        }, CancellationToken.None);
+
+        var document = CreateDocument("Alpha Label");
+        document = new LabelDocument
+        {
+            Name = document.Name,
+            WidthMm = document.WidthMm,
+            HeightMm = document.HeightMm,
+            SourceSpecId = document.SourceSpecId,
+            SourceSpecName = document.SourceSpecName,
+            PrintTargetId = "windows-queue:OfficePrinter",
+            PrinterDevicePath = "usb://printer-a",
+            Copies = 7,
+            Darkness = 12,
+            GapMm = document.GapMm,
+            PrintRotation = 270,
+            PrintInvert = true,
+            PrintOffsetXMm = 2.5,
+            PrintOffsetYMm = -1.5,
+            SystemPrintPaperKind = "a4",
+            SystemPrintMarginMm = 12,
+            SystemPrintScaleMode = "fit",
+            SystemPrintOrientation = "landscape",
+            CalibrationPrinterDevicePath = "usb://printer-a",
+            CalibrationPrintTargetId = "vendor-usb:printer-a",
+            CalibrationProfileId = "calibration-1",
+            PrintCalibrationState = "calibrated",
+            PrintCalibrationLabel = "Office default",
+            LastPrintCheckSignature = "checked",
+            Elements = document.Elements
+        };
+
+        var saved = await store.SaveAsync(created.Id, new SaveTemplateRequest
+        {
+            Name = "Alpha Label",
+            Document = document
+        }, CancellationToken.None);
+
+        Assert.NotNull(saved);
+        Assert.Null(saved.Document.PrintTargetId);
+        Assert.Null(saved.Document.PrinterDevicePath);
+        Assert.Equal(1, saved.Document.Copies);
+        Assert.Equal(8, saved.Document.Darkness);
+        Assert.Equal(0, saved.Document.PrintRotation);
+        Assert.False(saved.Document.PrintInvert);
+        Assert.Equal(0, saved.Document.PrintOffsetXMm);
+        Assert.Equal(0, saved.Document.PrintOffsetYMm);
+        Assert.Equal("label", saved.Document.SystemPrintPaperKind);
+        Assert.Equal(0, saved.Document.SystemPrintMarginMm);
+        Assert.Equal("actual", saved.Document.SystemPrintScaleMode);
+        Assert.Equal("auto", saved.Document.SystemPrintOrientation);
+        Assert.Null(saved.Document.CalibrationPrinterDevicePath);
+        Assert.Null(saved.Document.CalibrationPrintTargetId);
+        Assert.Null(saved.Document.CalibrationProfileId);
+        Assert.Null(saved.Document.PrintCalibrationState);
+        Assert.Null(saved.Document.PrintCalibrationLabel);
+        Assert.Null(saved.Document.LastPrintCheckSignature);
+    }
+
+    [Fact]
     public async Task RenameAsync_UpdatesTemplateNameOnly()
     {
         var store = CreateStore();

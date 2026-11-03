@@ -19,6 +19,8 @@ type UseLexiconSidebarActionsArgs = {
   setActiveSidebarGroupId: (value: string | null) => void
   setStatus: (value: string) => void
   refreshLexiconGroups: () => Promise<void>
+  requestText: (title: string, initialValue?: string, message?: string) => Promise<string | null>
+  requestConfirmation: (title: string, message?: string, options?: { danger?: boolean; confirmLabel?: string }) => Promise<boolean>
 }
 
 export function useLexiconSidebarActions({
@@ -29,6 +31,8 @@ export function useLexiconSidebarActions({
   setActiveSidebarGroupId,
   setStatus,
   refreshLexiconGroups,
+  requestText,
+  requestConfirmation,
 }: UseLexiconSidebarActionsArgs) {
   function findLexiconGroupById(groupId: string) {
     for (const lexicon of lexiconLibrary.lexicons) {
@@ -57,7 +61,7 @@ export function useLexiconSidebarActions({
       return
     }
 
-    const name = window.prompt('分组名称', '新分组')?.trim()
+    const name = (await requestText('文件夹名称', '新文件夹'))?.trim()
     if (!name) {
       return
     }
@@ -67,7 +71,7 @@ export function useLexiconSidebarActions({
       await refreshLexiconGroups()
       setActiveLexiconId(targetLexicon.id)
       setActiveSidebarGroupId(created.id)
-      setStatus(`已创建分组：${created.name}`)
+      setStatus(`已创建文件夹：${created.name}`)
     } catch (error) {
       setStatus(getErrorMessage(error))
     }
@@ -76,11 +80,11 @@ export function useLexiconSidebarActions({
   async function renameSidebarLexiconGroup(groupId: string) {
     const resolved = findLexiconGroupById(groupId)
     if (!resolved) {
-      setStatus('未找到要重命名的分组。')
+      setStatus('未找到要重命名的文件夹。')
       return
     }
 
-    const name = window.prompt('分组名称', resolved.group.name)?.trim()
+    const name = (await requestText('文件夹名称', resolved.group.name))?.trim()
     if (!name || name === resolved.group.name) {
       return
     }
@@ -90,7 +94,7 @@ export function useLexiconSidebarActions({
       await refreshLexiconGroups()
       setActiveLexiconId(resolved.lexicon.id)
       setActiveSidebarGroupId(saved.id)
-      setStatus(`已重命名分组：${saved.name}`)
+      setStatus(`已重命名文件夹：${saved.name}`)
     } catch (error) {
       setStatus(getErrorMessage(error))
     }
@@ -99,11 +103,15 @@ export function useLexiconSidebarActions({
   async function deleteSidebarLexiconGroup(groupId: string) {
     const resolved = findLexiconGroupById(groupId)
     if (!resolved) {
-      setStatus('未找到要删除的分组。')
+      setStatus('未找到要删除的文件夹。')
       return
     }
 
-    const confirmed = window.confirm(`确认删除分组“${resolved.group.name}”？其中的条目也会一并删除。`)
+    const confirmed = await requestConfirmation(
+      `删除文件夹“${resolved.group.name}”？`,
+      '其中的条目也会一并删除。',
+      { danger: true, confirmLabel: '删除' },
+    )
     if (!confirmed) {
       return
     }
@@ -115,7 +123,7 @@ export function useLexiconSidebarActions({
       if (activeSidebarGroupId === groupId) {
         setActiveSidebarGroupId(null)
       }
-      setStatus(`已删除分组：${resolved.group.name}`)
+      setStatus(`已删除文件夹：${resolved.group.name}`)
     } catch (error) {
       setStatus(getErrorMessage(error))
     }
@@ -133,7 +141,7 @@ export function useLexiconSidebarActions({
       await refreshLexiconGroups()
       setActiveLexiconId(moving.lexicon.id)
       setActiveSidebarGroupId(moving.group.id)
-      setStatus(`已调整分组顺序：${moving.group.name}`)
+      setStatus(`已调整文件夹顺序：${moving.group.name}`)
     } catch (error) {
       setStatus(getErrorMessage(error))
     }
@@ -142,11 +150,11 @@ export function useLexiconSidebarActions({
   async function createSidebarLexiconEntry(groupId: string) {
     const resolved = findLexiconGroupById(groupId)
     if (!resolved) {
-      setStatus('请先选择一个分组。')
+      setStatus('请先选择一个文件夹。')
       return
     }
 
-    const text = window.prompt('条目内容')?.trim()
+    const text = (await requestText('条目内容'))?.trim()
     if (!text) {
       return
     }
@@ -169,7 +177,7 @@ export function useLexiconSidebarActions({
       return
     }
 
-    const text = window.prompt('条目内容', resolved.entry.text)?.trim()
+    const text = (await requestText('条目内容', resolved.entry.text))?.trim()
     if (!text || text === resolved.entry.text) {
       return
     }
@@ -192,7 +200,11 @@ export function useLexiconSidebarActions({
       return
     }
 
-    const confirmed = window.confirm(`确认删除条目“${resolved.entry.text}”？`)
+    const confirmed = await requestConfirmation(
+      `删除条目“${resolved.entry.text}”？`,
+      undefined,
+      { danger: true, confirmLabel: '删除' },
+    )
     if (!confirmed) {
       return
     }

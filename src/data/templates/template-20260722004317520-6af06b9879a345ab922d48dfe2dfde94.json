@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "template-20260722004317520-6af06b9879a345ab922d48dfe2dfde94",
+  "name": "11",
+  "sortOrder": 5,
+  "createdAt": "2026-07-22T00:43:17.5203799+08:00",
+  "updatedAt": "2026-07-22T00:51:33.5697503+08:00",
+  "document": {
+    "name": "11",
+    "widthMm": 40,
+    "heightMm": 30,
+    "sourceSpecId": null,
+    "sourceSpecName": "\u9ED8\u8BA4 40 x 30 mm",
+    "printerDevicePath": null,
+    "printTargetId": null,
+    "copies": 1,
+    "darkness": 8,
+    "gapMm": 2,
+    "printRotation": 270,
+    "printInvert": true,
+    "printOffsetXMm": 0,
+    "printOffsetYMm": -2,
+    "calibrationPrinterDevicePath": "\\\\?\\usb#vid_28e9\u0026pid_0285#00000000011a#{a5dcbf10-6530-11d2-901f-00c04fb951ed}",
+    "calibrationProfileId": "calibration-20260721223335180-783d3c012cbe4d7599e7d698352d4a25",
+    "printCalibrationState": "calibrated",
+    "printCalibrationLabel": "1",
+    "lastPrintCheckSignature": "{\u0022document\u0022:{\u0022name\u0022:\u0022\u5FEB\u901F\u6807\u7B7E\u0022,\u0022widthMm\u0022:40,\u0022heightMm\u0022:30,\u0022sourceSpecId\u0022:null,\u0022sourceSpecName\u0022:\u0022\u9ED8\u8BA4 40 x 30 mm\u0022,\u0022printerDevicePath\u0022:null,\u0022printTargetId\u0022:\u0022windows-queue:c21d9d92e5bc3dad\u0022,\u0022copies\u0022:1,\u0022darkness\u0022:8,\u0022gapMm\u0022:2,\u0022printRotation\u0022:0,\u0022printInvert\u0022:false,\u0022printOffsetXMm\u0022:0,\u0022printOffsetYMm\u0022:0,\u0022calibrationPrinterDevicePath\u0022:\u0022\\\\\\\\?\\\\usb#vid_28e9\u0026pid_0285#00000000011a#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}\u0022,\u0022calibrationProfileId\u0022:null,\u0022printCalibrationState\u0022:\u0022unset\u0022,\u0022printCalibrationLabel\u0022:\u0022\u672A\u8BBE\u7F6E\u0022,\u0022lastPrintCheckSignature\u0022:null,\u0022elements\u0022:[{\u0022id\u0022:\u0022a459959d-9dfd-455d-a579-523b6acac88c\u0022,\u0022name\u0022:\u0022\u6807\u9898\u0022,\u0022type\u0022:\u0022text\u0022,\u0022x\u0022:3,\u0022y\u0022:3,\u0022width\u0022:18,\u0022height\u0022:6,\u0022rotation\u0022:0,\u0022text\u0022:\u0022YiboLabel\u0022,\u0022fontSize\u0022:24,\u0022fontFamily\u0022:\u0022Microsoft YaHei\u0022,\u0022bold\u0022:true,\u0022italic\u0022:false,\u0022align\u0022:\u0022left\u0022,\u0022locked\u0022:false,\u0022hidden\u0022:false,\u0022zIndex\u0022:0,\u0022lexiconGroupIds\u0022:[],\u0022defaultLexiconGroupId\u0022:null}]},\u0022printTargetId\u0022:\u0022windows-queue:c21d9d92e5bc3dad\u0022,\u0022channelKind\u0022:\u0022windows-queue\u0022,\u0022printerDevicePath\u0022:null,\u0022calibrationState\u0022:\u0022unset\u0022}",
+    "elements": [
+      {
+        "text": "YiboLabel",
+        "fontSize": 24,
+        "fontFamily": "Microsoft YaHei",
+        "bold": true,
+        "align": "left",
+        "id": "a459959d-9dfd-455d-a579-523b6acac88c",
+        "name": "\u6807\u9898",
+        "x": 3,
+        "y": 3,
+        "width": 18,
+        "height": 6,
+        "rotation": 0,
+        "locked": false,
+        "hidden": false,
+        "zIndex": 0,
+        "lexiconGroupIds": [],
+        "defaultLexiconGroupId": null
+      }
+    ]
+  }
+}

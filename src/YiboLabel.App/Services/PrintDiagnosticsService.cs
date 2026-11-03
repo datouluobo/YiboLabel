@@ -7,12 +7,12 @@ namespace YiboLabel.App.Services;
 public sealed class PrintDiagnosticsService
 {
     private const string PrintersRegistryKey = @"SYSTEM\CurrentControlSet\Control\Print\Printers";
-    private const string VendorDllDirectory = @"C:\Program Files (x86)\Dlabel";
 
-    public async Task<PrintDiagnosticReport> InspectAsync(PrintAgentClient printAgentClient, CancellationToken cancellationToken)
+    public async Task<PrintDiagnosticReport> InspectAsync(VendorUsbPrinterChannel vendorUsbPrinterChannel, CancellationToken cancellationToken)
     {
-        var vendorConfigPath = PrinterDiscoveryService.GetVendorPrinterPropertyJsonPath();
-        var vendorDllPath = Path.Combine(VendorDllDirectory, "DPrintCore.dll");
+        var vendorConfigPath = vendorUsbPrinterChannel.VendorConfigPath;
+        var vendorDllDirectory = vendorUsbPrinterChannel.VendorDllDirectory;
+        var vendorDllPath = vendorUsbPrinterChannel.VendorDllPath;
         var targets = new List<PrintDiagnosticTarget>();
 
         try
@@ -51,14 +51,14 @@ public sealed class PrintDiagnosticsService
 
         foreach (var target in vendorTargets)
         {
-            targets.Add(await ProbeVendorUsbTargetAsync(target, vendorDllPath, printAgentClient, cancellationToken));
+            targets.Add(await ProbeVendorUsbTargetAsync(target, vendorUsbPrinterChannel, cancellationToken));
         }
 
         return new PrintDiagnosticReport
         {
             CheckedAt = DateTimeOffset.Now,
             VendorConfigPath = vendorConfigPath,
-            VendorDllDirectory = VendorDllDirectory,
+            VendorDllDirectory = vendorDllDirectory,
             VendorDllPath = vendorDllPath,
             Targets = targets
                 .OrderBy(target => target.ChannelKind, StringComparer.OrdinalIgnoreCase)
@@ -73,7 +73,10 @@ public sealed class PrintDiagnosticsService
         {
             foreach (var candidate in PrinterDiscoveryService.ReadCandidatesFromVendorConfig(vendorConfigPath))
             {
-                yield return CreateVendorUsbTarget(candidate.DisplayName, candidate.DevicePath, "Dlabel PrinterDefaultProperty.json");
+                if (!string.IsNullOrWhiteSpace(candidate.DevicePath))
+                {
+                    yield return CreateVendorUsbTarget(candidate.DisplayName, candidate.DevicePath, "Dlabel PrinterDefaultProperty.json");
+                }
             }
         }
 
@@ -153,46 +156,20 @@ public sealed class PrintDiagnosticsService
 
     private static async Task<PrintDiagnosticTarget> ProbeVendorUsbTargetAsync(
         PrintDiagnosticTarget target,
-        string vendorDllPath,
-        PrintAgentClient printAgentClient,
+        VendorUsbPrinterChannel vendorUsbPrinterChannel,
         CancellationToken cancellationToken)
     {
         var steps = target.Steps.ToList();
-        var dllDirectory = Path.GetDirectoryName(vendorDllPath) ?? string.Empty;
 
-        var directoryExists = Directory.Exists(dllDirectory);
-        steps.Add(new PrintDiagnosticStep
-        {
-            Stage = "vendor-dll-directory",
-            Status = directoryExists ? "passed" : "failed",
-            Message = directoryExists ? "厂商 DLL 目录存在。" : "厂商 DLL 目录不存在。",
-            Detail = dllDirectory
-        });
-
-        var dllExists = File.Exists(vendorDllPath);
-        steps.Add(new PrintDiagnosticStep
-        {
-            Stage = "vendor-dll-file",
-            Status = dllExists ? "passed" : "failed",
-            Message = dllExists ? "DPrintCore.dll 存在。" : "DPrintCore.dll 不存在。",
-            Detail = vendorDllPath
-        });
-
-        if (string.IsNullOrWhiteSpace(target.Identity) || !directoryExists || !dllExists)
+        if (string.IsNullOrWhiteSpace(target.Identity))
         {
             return WithStatus(target, false, "不可用", steps);
         }
 
-        var probe = await printAgentClient.ProbeAsync(target.Identity, cancellationToken);
-        steps.Add(new PrintDiagnosticStep
-        {
-            Stage = "vendor-usb-open",
-            Status = probe.IsAvailable ? "passed" : "failed",
-            Message = probe.IsAvailable ? "厂商 USB 通道可打开。" : "厂商 USB 通道打开失败。",
-            Detail = probe.Message
-        });
+        steps = await vendorUsbPrinterChannel.DiagnoseAsync(target.Identity, cancellationToken);
+        var failed = steps.Any(step => string.Equals(step.Status, "failed", StringComparison.OrdinalIgnoreCase));
 
-        return WithStatus(target, probe.IsAvailable, probe.IsAvailable ? "在线" : "不可用", steps);
+        return WithStatus(target, !failed, failed ? "不可用" : "在线", steps);
     }
 
     private static string? GetDefaultPrinterName()

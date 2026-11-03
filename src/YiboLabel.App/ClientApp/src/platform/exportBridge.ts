@@ -27,6 +27,13 @@ type DesktopExportRequest =
       pageHeightMm: number
       orientation: 'portrait' | 'landscape'
     }
+  | {
+      type: 'export-demo-pdf'
+      requestId: string
+      pageWidthMm: number
+      pageHeightMm: number
+      orientation: 'portrait' | 'landscape'
+    }
 
 type DesktopExportResponse<TPayload> = {
   type: string
@@ -95,6 +102,18 @@ export async function printPdfExport(path: string, pageWidthMm: number, pageHeig
       type: 'export-print-pdf',
       requestId: createRequestId(),
       path,
+      pageWidthMm,
+      pageHeightMm,
+      orientation,
+    }),
+  )
+}
+
+export async function exportDemoPdf(pageWidthMm: number, pageHeightMm: number, orientation: 'portrait' | 'landscape') {
+  await assertSuccessful(
+    sendDesktopExportRequest<BasicResult>({
+      type: 'export-demo-pdf',
+      requestId: createRequestId(),
       pageWidthMm,
       pageHeightMm,
       orientation,

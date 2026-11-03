@@ -69,6 +69,36 @@ type PrintCheckFocusSource = 'auto' | 'list' | 'preview' | 'nav'
 
 const previewScale = 9
 
+function normalizePrintRotation(rotation: number) {
+  return ((Math.round(rotation / 90) * 90) % 360 + 360) % 360
+}
+
+function getPrintPreviewFrame(labelDocument: LabelDocument) {
+  const width = labelDocument.widthMm * previewScale
+  const height = labelDocument.heightMm * previewScale
+  const rotation = normalizePrintRotation(labelDocument.printRotation)
+  const rotatedWidth = rotation === 90 || rotation === 270 ? height : width
+  const rotatedHeight = rotation === 90 || rotation === 270 ? width : height
+  const offsetX = labelDocument.printOffsetXMm * previewScale
+  const offsetY = labelDocument.printOffsetYMm * previewScale
+  const rotationTranslate =
+    rotation === 90
+      ? `translate(${height}px, 0px)`
+      : rotation === 180
+        ? `translate(${width}px, ${height}px)`
+        : rotation === 270
+          ? `translate(0px, ${width}px)`
+          : 'translate(0px, 0px)'
+
+  return {
+    width,
+    height,
+    rotatedWidth,
+    rotatedHeight,
+    transform: `translate(${offsetX}px, ${offsetY}px) ${rotationTranslate} rotate(${rotation}deg)`,
+  }
+}
+
 export function DocumentSpecPanel({
   open,
   labelDocument,
@@ -280,6 +310,8 @@ export function PrintCalibrationPanel({
     return null
   }
 
+  const isWindowsQueue = currentPrinter?.channelKind === 'windows-queue'
+
   return (
     <aside className="inspector object-panel workflow-panel">
       <div className="panel-heading">
@@ -307,9 +339,47 @@ export function PrintCalibrationPanel({
             </button>
           </div>
         </section>
+        {isWindowsQueue ? (
+          <section className="inspector-section workflow-section">
+            <div className="inspector-section-head">
+              <strong>系统打印设置</strong>
+              <span>纸张、边距、缩放和方向</span>
+            </div>
+            <label>
+              纸张
+              <select value={labelDocument.systemPrintPaperKind ?? 'label'} onChange={(event) => onDocumentFieldChange('systemPrintPaperKind', event.target.value as LabelDocument['systemPrintPaperKind'])}>
+                <option value="label">按标签实际大小</option>
+                <option value="a4">A4</option>
+                <option value="letter">Letter</option>
+              </select>
+            </label>
+            <div className="field-row">
+              <label>
+                边距 (mm)
+                <input type="number" min="0" max="50" step="1" value={labelDocument.systemPrintMarginMm ?? 0} onChange={(event) => onDocumentFieldChange('systemPrintMarginMm', Number(event.target.value))} />
+              </label>
+              <label>
+                缩放
+                <select value={labelDocument.systemPrintScaleMode ?? 'actual'} onChange={(event) => onDocumentFieldChange('systemPrintScaleMode', event.target.value as LabelDocument['systemPrintScaleMode'])}>
+                  <option value="actual">实际大小</option>
+                  <option value="fit">适应纸张</option>
+                  <option value="fill">铺满纸张</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              方向
+              <select value={labelDocument.systemPrintOrientation ?? 'auto'} onChange={(event) => onDocumentFieldChange('systemPrintOrientation', event.target.value as LabelDocument['systemPrintOrientation'])}>
+                <option value="auto">自动</option>
+                <option value="portrait">纵向</option>
+                <option value="landscape">横向</option>
+              </select>
+            </label>
+          </section>
+        ) : null}
         <section className="inspector-section workflow-section">
           <div className="inspector-section-head">
-            <strong>校准方案</strong>
+            <strong>页面校准方案</strong>
             <span>{calibrationProfiles.length ? `${calibrationProfiles.length} 个方案` : '暂无方案'}</span>
           </div>
           <label>
@@ -335,7 +405,8 @@ export function PrintCalibrationPanel({
               <div>
                 <strong>{profile.label}</strong>
                 <span>{profile.isDefault ? '默认方案' : '备用方案'} · {profile.state === 'calibrated' ? '已校准' : profile.state}</span>
-                <span>偏移 {profile.printOffsetXMm}/{profile.printOffsetYMm} mm · 方向 {profile.printRotation}° · 浓度 {profile.darkness}</span>
+                <span>偏移 {profile.printOffsetXMm}/{profile.printOffsetYMm} mm · 页面旋转 {profile.printRotation}° · {profile.printInvert ? '黑白反相' : '正常黑白'}</span>
+                {!isWindowsQueue ? <span>设备浓度 {profile.darkness}</span> : null}
               </div>
               <div className="workflow-preset-card-actions">
                 <button className="mini-button" type="button" onClick={() => onCalibrationProfileChange(profile.id)}>
@@ -351,8 +422,8 @@ export function PrintCalibrationPanel({
         </section>
         <section className="inspector-section workflow-section">
           <div className="inspector-section-head">
-            <strong>校准参数</strong>
-            <span>偏移、方向与打印浓度</span>
+            <strong>页面校准参数</strong>
+            <span>提交前调整标签页面</span>
           </div>
           <div className="field-row">
             <label>
@@ -366,7 +437,7 @@ export function PrintCalibrationPanel({
           </div>
           <div className="field-row">
             <label>
-              打印方向
+              页面旋转
               <select value={labelDocument.printRotation} onChange={(event) => onDocumentFieldChange('printRotation', Number(event.target.value))}>
                 <option value="0">正常</option>
                 <option value="90">顺时针 90°</option>
@@ -374,20 +445,28 @@ export function PrintCalibrationPanel({
                 <option value="270">逆时针 90°</option>
               </select>
             </label>
-            <label>
-              打印浓度
-              <input type="number" min="1" max="15" step="1" value={labelDocument.darkness} onChange={(event) => onDocumentFieldChange('darkness', Number(event.target.value))} />
-            </label>
           </div>
           <label className="toggle-row workflow-toggle-row">
             <input type="checkbox" checked={labelDocument.printInvert} onChange={(event) => onDocumentFieldChange('printInvert', event.target.checked)} />
             黑白反相
           </label>
         </section>
+        {!isWindowsQueue ? (
+          <section className="inspector-section workflow-section">
+            <div className="inspector-section-head">
+              <strong>设备参数</strong>
+              <span>仅专用通道下发给标签机</span>
+            </div>
+            <label>
+              打印浓度
+              <input type="number" min="1" max="15" step="1" value={labelDocument.darkness} onChange={(event) => onDocumentFieldChange('darkness', Number(event.target.value))} />
+            </label>
+          </section>
+        ) : null}
         <section className="inspector-section workflow-section">
           <div className="inspector-section-head">
             <strong>操作</strong>
-            <span>测试、保存或管理方案</span>
+            <span>{isWindowsQueue ? '测试、保存或管理页面校准' : '测试、保存或管理方案'}</span>
           </div>
           <div className="workflow-panel-actions">
             <button className="ghost-button compact-button" type="button" onClick={onTestPrint} disabled={!currentPrinter?.isAvailable}>
@@ -414,7 +493,7 @@ export function PrintCalibrationPanel({
             </button>
           </div>
         </section>
-        <p className="workflow-note workflow-footnote">当前校准仅适用于当前打印机。切换打印机后，会自动显示对应打印机的校准状态。</p>
+        <p className="workflow-note workflow-footnote">{isWindowsQueue ? '页面校准会在提交 Windows 队列前应用；纸张、间隙、浓度等设备设置请在 Windows 打印机首选项中调整。' : '页面校准和设备参数仅适用于当前打印目标。切换打印机后，会自动显示对应目标的校准状态。'}</p>
       </div>
     </aside>
   )
@@ -437,6 +516,7 @@ export function PrintCheckSurface({
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
   const pulseTimeoutRef = useRef<number | null>(null)
   const previewIssues = useMemo(() => buildPreviewIssues(report.items, labelDocument), [labelDocument, report.items])
+  const previewFrame = useMemo(() => getPrintPreviewFrame(labelDocument), [labelDocument])
   const [filter, setFilter] = useState<PrintCheckFilter>('issues')
   const [activeItemId, setActiveItemId] = useState<string | null>(null)
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null)
@@ -542,48 +622,50 @@ export function PrintCheckSurface({
           <span>方向 {labelDocument.printRotation}° · 偏移 {labelDocument.printOffsetXMm}/{labelDocument.printOffsetYMm} mm</span>
         </div>
         <div className="print-preview-stage">
-          <div
-            className={clsx('print-preview-sheet', labelDocument.printInvert && 'invert')}
-            style={{
-              width: `${labelDocument.widthMm * previewScale}px`,
-              height: `${labelDocument.heightMm * previewScale}px`,
-              transform: `translate(${labelDocument.printOffsetXMm * previewScale}px, ${labelDocument.printOffsetYMm * previewScale}px) rotate(${labelDocument.printRotation}deg)`,
-            }}
-          >
-            {labelDocument.elements.filter((element) => !element.hidden).map((element) => (
-              <div
-                key={element.id}
-                className="print-preview-element"
-                style={{
-                  left: `${element.x * previewScale}px`,
-                  top: `${element.y * previewScale}px`,
-                  width: `${element.width * previewScale}px`,
-                  height: `${element.height * previewScale}px`,
-                  transform: `rotate(${element.rotation}deg)`,
-                }}
-              >
-                <ElementPreview element={element} canvasScale={previewScale} />
-              </div>
-            ))}
-            {focusedPreviewIssues.map((issue) => (
-              <button
-                key={issue.itemId}
-                className={clsx('print-preview-issue', issue.variant, 'active')}
-                title={issue.label}
-                type="button"
-                onMouseEnter={() => setHoveredItemId(issue.itemId)}
-                onMouseLeave={() => setHoveredItemId((current) => (current === issue.itemId ? null : current))}
-                onClick={() => activateItem(issue.itemId, 'preview')}
-                style={{
-                  left: `${issue.left * previewScale}px`,
-                  top: `${issue.top * previewScale}px`,
-                  width: `${Math.max(issue.width * previewScale, 8)}px`,
-                  height: `${Math.max(issue.height * previewScale, 8)}px`,
-                }}
-              >
-                <span className="sr-only">{issue.label}</span>
-              </button>
-            ))}
+          <div className="print-preview-frame" style={{ width: `${previewFrame.rotatedWidth}px`, height: `${previewFrame.rotatedHeight}px` }}>
+            <div
+              className={clsx('print-preview-sheet', labelDocument.printInvert && 'invert')}
+              style={{
+                width: `${previewFrame.width}px`,
+                height: `${previewFrame.height}px`,
+                transform: previewFrame.transform,
+              }}
+            >
+              {labelDocument.elements.filter((element) => !element.hidden).map((element) => (
+                <div
+                  key={element.id}
+                  className="print-preview-element"
+                  style={{
+                    left: `${element.x * previewScale}px`,
+                    top: `${element.y * previewScale}px`,
+                    width: `${element.width * previewScale}px`,
+                    height: `${element.height * previewScale}px`,
+                    transform: `rotate(${element.rotation}deg)`,
+                  }}
+                >
+                  <ElementPreview element={element} canvasScale={previewScale} />
+                </div>
+              ))}
+              {focusedPreviewIssues.map((issue) => (
+                <button
+                  key={issue.itemId}
+                  className={clsx('print-preview-issue', issue.variant, 'active')}
+                  title={issue.label}
+                  type="button"
+                  onMouseEnter={() => setHoveredItemId(issue.itemId)}
+                  onMouseLeave={() => setHoveredItemId((current) => (current === issue.itemId ? null : current))}
+                  onClick={() => activateItem(issue.itemId, 'preview')}
+                  style={{
+                    left: `${issue.left * previewScale}px`,
+                    top: `${issue.top * previewScale}px`,
+                    width: `${Math.max(issue.width * previewScale, 8)}px`,
+                    height: `${Math.max(issue.height * previewScale, 8)}px`,
+                  }}
+                >
+                  <span className="sr-only">{issue.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -602,6 +684,8 @@ export function PrintCheckSurface({
           <strong>{labelDocument.name}</strong>
           <span>规格：{formatDocumentSpecSummary(labelDocument)}</span>
           <span>打印机：{currentPrinter?.displayName ?? '未选择'}</span>
+          <span>通道：{report.outputPlan.channelLabel}</span>
+          <span>输出：{report.outputPlan.outputLabel}</span>
           <span>校准：{report.calibrationLabel}</span>
           <span>份数：{labelDocument.copies}</span>
           <span>保存状态：{activeTabDirty ? '未保存修改' : '已保存'}</span>

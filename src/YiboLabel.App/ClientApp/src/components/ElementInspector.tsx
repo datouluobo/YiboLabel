@@ -2,7 +2,6 @@ import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { ContentValueInput } from './ContentValueInput'
 import { clamp, defaultFontFamily, normalizeFontFamily, normalizeRotation, pointsToMm, roundTo } from '../domain/labelDocument'
 import { getBarcodeLayout, getQrCodeLayout } from '../domain/codeElementLayout'
 import type {
@@ -389,10 +388,9 @@ export function ElementInspector({
         <InspectorSection title="文本" className="text-settings-section">
           <label className="text-content-field">
             <span className="visually-hidden">内容</span>
-            <ContentValueInput
+            <textarea
               value={element.text}
-              groupIds={element.lexiconGroupIds ?? []}
-              onChange={(value) => onPatch({ text: value } as Partial<TextElement>)}
+              onChange={(event) => onPatch({ text: event.target.value } as Partial<TextElement>)}
             />
           </label>
           <div className="text-format-grid">
@@ -444,10 +442,9 @@ export function ElementInspector({
         <InspectorSection title="条码">
           <label>
             <span className="visually-hidden">内容</span>
-            <ContentValueInput
+            <textarea
               value={element.value}
-              groupIds={element.lexiconGroupIds ?? []}
-              onChange={(value) => onPatch({ value } as Partial<BarcodeElement>)}
+              onChange={(event) => onPatch({ value: event.target.value } as Partial<BarcodeElement>)}
             />
           </label>
           <div className="field-row">
@@ -505,10 +502,9 @@ export function ElementInspector({
         <InspectorSection title="二维码">
           <label>
             <span className="visually-hidden">内容</span>
-            <ContentValueInput
+            <textarea
               value={element.value}
-              groupIds={element.lexiconGroupIds ?? []}
-              onChange={(value) => onPatch({ value } as Partial<QrCodeElement>)}
+              onChange={(event) => onPatch({ value: event.target.value } as Partial<QrCodeElement>)}
             />
           </label>
           <label className="toggle-row">
